@@ -110,8 +110,28 @@ export function BrandingPanel({
   }
 
   const busy = disabled || logoBusy !== null;
-  // The install's form keeps the ids it always had.
+  // The install's form keeps the ids and names it always had. An
+  // administrator sees both panels on one page, so the account's are worded
+  // differently, and no name contains the other's.
   const idPrefix = owner === "account" ? "account-" : "";
+  const labels =
+    owner === "account"
+      ? {
+          color: "Color for your documents",
+          colorPicker: "Picker for your color",
+          logoInput: "Image for your logo",
+          remove: "Remove your logo",
+          replace: "Replace your logo",
+          upload: "Upload your logo",
+        }
+      : {
+          color: "Brand color",
+          colorPicker: "Color picker",
+          logoInput: "Logo image",
+          remove: "Remove logo",
+          replace: "Replace logo",
+          upload: "Upload a logo",
+        };
 
   return (
     <div className="space-y-5 border-t border-(--border) pt-8">
@@ -145,7 +165,7 @@ export function BrandingPanel({
           <div className="flex flex-wrap gap-2">
             <input
               accept={LOGO_CONTENT_TYPES.join(",")}
-              aria-label="Logo image"
+              aria-label={labels.logoInput}
               className="hidden"
               disabled={busy}
               onChange={handleFileChosen}
@@ -162,8 +182,8 @@ export function BrandingPanel({
               {logoBusy === "uploading"
                 ? "Uploading..."
                 : logoUrl
-                  ? "Replace logo"
-                  : "Upload a logo"}
+                  ? labels.replace
+                  : labels.upload}
             </button>
             {logoUrl ? (
               <button
@@ -172,7 +192,7 @@ export function BrandingPanel({
                 onClick={() => void sendLogo(null)}
                 type="button"
               >
-                {logoBusy === "removing" ? "Removing..." : "Remove logo"}
+                {logoBusy === "removing" ? "Removing..." : labels.remove}
               </button>
             ) : null}
           </div>
@@ -193,11 +213,11 @@ export function BrandingPanel({
             className="block text-[0.8125rem] font-semibold text-(--secondary)"
             htmlFor={`${idPrefix}brand-color`}
           >
-            Brand color
+            {labels.color}
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              aria-label="Color picker"
+              aria-label={labels.colorPicker}
               className="size-12 shrink-0 cursor-pointer rounded-xl border-[1.5px] border-(--border-strong) bg-(--paper) p-1 disabled:cursor-not-allowed"
               disabled={disabled}
               onChange={(event) => onBrandColorChange(event.target.value)}
