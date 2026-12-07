@@ -119,9 +119,7 @@ test("STORAGE_DRIVER=s3 selects the S3 driver", () => {
     () => resolveStorageDriver({ STORAGE_DRIVER: "ftp" }),
     /"blob", "local" or "s3"/,
   );
-  // Direct uploads to S3 come with Task 2; until then larger PDFs go through
-  // the app.
-  assert.equal(supportsDirectUploads({ STORAGE_DRIVER: "s3" }), false);
+  assert.equal(supportsDirectUploads({ STORAGE_DRIVER: "s3" }), true);
 });
 
 test("readS3Config names every missing variable", () => {

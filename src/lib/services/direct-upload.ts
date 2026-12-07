@@ -2,10 +2,12 @@ import { issueSignedToken, type IssuedSignedToken } from "@vercel/blob";
 import { handleUploadPresigned } from "@vercel/blob/client";
 
 import { MAX_UPLOAD_SIZE_BYTES } from "../types/domain.ts";
+import { type EnvSource } from "../utils/env.ts";
+import { createS3PresignedUpload } from "./storage/s3-presign.ts";
 import { isPendingUploadKey } from "./storage-keys.ts";
 
-// Direct uploads: the browser sends a PDF straight to Vercel Blob instead of
-// through the app, because a request to a Vercel Function is capped at
+// Direct uploads: the browser sends a PDF straight to Vercel Blob (or to an
+// S3 bucket, see authorizeS3DirectUpload) instead of through the app, because a request to a Vercel Function is capped at
 // 4.5 MB. The app hands out a signed upload URL that is good for one
 // pathname, PDFs only, up to the upload limit, for a few minutes.
 //
@@ -135,5 +137,40 @@ export async function authorizeDirectUpload({
     // request for an upload URL, so the key is never used to verify anything.
     webhookPublicKey:
       process.env.BLOB_WEBHOOK_PUBLIC_KEY?.trim() || "no-callbacks-used",
+  });
+}
+
+/**
+ * On S3 storage the upload page asks for a presigned PUT itself, with the
+ * key it means to upload to. Returns the URL and the headers the browser
+ * must send. The caller must already have checked that the request comes
+ * from a signed-in, verified user.
+ */
+export async function authorizeS3DirectUpload({
+  body,
+  env = process.env,
+  userId,
+}: {
+  body: unknown;
+  env?: EnvSource;
+  userId: string;
+}) {
+  const pathname =
+    typeof body === "object" && body !== null
+      ? (body as { pathname?: unknown }).pathname
+      : undefined;
+
+  if (typeof pathname !== "string") {
+    throw new DirectUploadRequestError("Invalid upload request.");
+  }
+
+  if (!isPendingUploadKey(pathname, userId)) {
+    throw new DirectUploadRequestError("Invalid upload destination.");
+  }
+
+  return createS3PresignedUpload({
+    env,
+    expiresInSeconds: UPLOAD_URL_LIFETIME_MS / 1000,
+    pathname,
   });
 }

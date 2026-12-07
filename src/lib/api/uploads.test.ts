@@ -42,3 +42,37 @@ test("an upload id that is not ours does not name a file", () => {
   assert.equal(pendingUploadKeyFor(USER, "../../etc/passwd"), null);
   assert.equal(pendingUploadKeyFor(USER, "not-a-uuid"), null);
 });
+
+const S3_ENV = {
+  S3_ACCESS_KEY_ID: "access-key",
+  S3_BUCKET: "documents",
+  S3_ENDPOINT: "https://example-account.r2.cloudflarestorage.com",
+  S3_SECRET_ACCESS_KEY: "secret-key",
+  STORAGE_DRIVER: "s3",
+};
+
+test("on S3 storage an upload is a presigned PUT into the pending folder", async () => {
+  const upload = await issueApiUpload(USER, {
+    env: S3_ENV,
+    now: Date.UTC(2026, 11, 7, 12),
+  });
+
+  assert.deepEqual(Object.keys(upload).sort(), [
+    "expiresAt",
+    "headers",
+    "maxBytes",
+    "method",
+    "uploadId",
+    "url",
+  ]);
+  assert.equal(upload.method, "PUT");
+  assert.deepEqual(upload.headers, { "content-type": "application/pdf" });
+  assert.equal(upload.expiresAt, "2026-12-07T12:10:00.000Z");
+
+  const url = new URL(upload.url);
+
+  assert.equal(
+    url.pathname,
+    `/documents/${pendingUploadKeyFor(USER, upload.uploadId)}`,
+  );
+});

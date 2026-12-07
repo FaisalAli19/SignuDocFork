@@ -47,8 +47,29 @@ export function resolveStorageDriver(
 /**
  * True when the browser can send a PDF straight to storage instead of
  * through the app. Vercel caps a request to the app at 4.5 MB, far below the
- * upload limit, so on Vercel Blob this is the only way a larger PDF gets in.
+ * upload limit, so on Vercel Blob or S3 storage this is the only way a larger
+ * PDF gets in.
  */
 export function supportsDirectUploads(env: EnvSource = process.env): boolean {
-  return resolveStorageDriver(env) === "blob";
+  const driver = resolveStorageDriver(env);
+
+  return driver === "blob" || driver === "s3";
+}
+
+/**
+ * Where the browser sends a direct upload on S3 storage, for the page's
+ * content security policy: the bucket's path on the endpoint, or null when
+ * the S3 settings are missing. The trailing slash limits the allowance to
+ * that path and below. Reads the settings itself so the request proxy can
+ * ask without loading the S3 client.
+ */
+export function s3UploadSource(env: EnvSource = process.env): string | null {
+  const endpoint = env.S3_ENDPOINT?.trim().replace(/\/+$/, "");
+  const bucket = env.S3_BUCKET?.trim();
+
+  if (!endpoint || !bucket) {
+    return null;
+  }
+
+  return `${endpoint}/${bucket}/`;
 }

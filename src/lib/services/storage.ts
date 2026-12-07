@@ -17,6 +17,7 @@ export {
 export {
   hasBlobCredentials,
   resolveStorageDriver,
+  s3UploadSource,
   supportsDirectUploads,
   type StorageDriver,
 } from "./storage/driver.ts";

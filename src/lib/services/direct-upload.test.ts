@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   authorizeDirectUpload,
+  authorizeS3DirectUpload,
   DirectUploadRequestError,
 } from "./direct-upload.ts";
 import { MAX_UPLOAD_SIZE_BYTES } from "../types/domain.ts";
@@ -113,5 +114,43 @@ test("multipart uploads and other event types are refused", async () => {
     { type: "blob.generate-presigned-url", payload: { pathname: 42 } },
   ]) {
     await assert.rejects(authorize(body), DirectUploadRequestError);
+  }
+});
+
+const S3_ENV = {
+  S3_ACCESS_KEY_ID: "access-key",
+  S3_BUCKET: "documents",
+  S3_ENDPOINT: "https://example-account.r2.cloudflarestorage.com",
+  S3_SECRET_ACCESS_KEY: "secret-key",
+  STORAGE_DRIVER: "s3",
+};
+
+test("on S3 a direct upload is a presigned PUT for the user's own pending key", async () => {
+  const upload = await authorizeS3DirectUpload({
+    body: { pathname: UPLOAD_KEY },
+    env: S3_ENV,
+    userId: USER_ID,
+  });
+
+  assert.equal(upload.method, "PUT");
+  assert.deepEqual(upload.headers, { "content-type": "application/pdf" });
+  assert.equal(new URL(upload.url).pathname, `/documents/${UPLOAD_KEY}`);
+});
+
+test("on S3 a direct upload outside the user's pending folder is refused", async () => {
+  for (const body of [
+    { pathname: UPLOAD_KEY },
+    { pathname: "uploads/user_abc123/../other.pdf" },
+    { pathname: 42 },
+    null,
+  ]) {
+    await assert.rejects(
+      authorizeS3DirectUpload({
+        body,
+        env: S3_ENV,
+        userId: body?.pathname === UPLOAD_KEY ? "someone_else" : USER_ID,
+      }),
+      DirectUploadRequestError,
+    );
   }
 });
