@@ -80,6 +80,11 @@ export function createS3Client(config: S3Config): S3Client {
     // subdomain of the endpoint.
     forcePathStyle: true,
     region: config.region,
+    // Newer SDKs add a CRC32 of the request body to every PutObject. On a
+    // presigned PUT that is the checksum of an empty body, so the store would
+    // refuse the browser's real PDF. Only send checksums an operation needs.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
 }
 

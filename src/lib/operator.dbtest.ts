@@ -568,3 +568,72 @@ test("an account the operator did not make is refused (409) and cannot be rotate
   assert.equal((await endpointsOf(userId)).length, 0);
   assert.equal(user.rows[0].emailVerified, false);
 });
+
+async function capturedTo(email: string) {
+  const files = await readdir(outbox);
+  const messages = await Promise.all(
+    files
+      .filter((file) => file.endsWith(".json"))
+      .map(
+        async (file) =>
+          JSON.parse(await readFile(path.join(outbox, file), "utf8")) as {
+            to: string[];
+          },
+      ),
+  );
+
+  return messages.filter((message) => message.to.includes(email));
+}
+
+test("provisioning calls that arrive together leave one working key and one endpoint", async () => {
+  const email = newEmail();
+  const body = {
+    email,
+    name: "Pat",
+    webhookUrl: "https://hooks.example.test/contracts/org-race",
+  };
+  const first = (await (await provision(body)).json()) as Provisioned;
+  const responses = await Promise.all([
+    provision(body),
+    provision(body),
+    provision(body),
+    rotate(first.accountId, {}),
+    rotate(first.accountId, {}),
+  ]);
+
+  for (const response of responses) {
+    assert.ok(
+      [200, 201].includes(response.status),
+      `${String(response.status)} ${await response.clone().text()}`,
+    );
+  }
+
+  assert.equal((await liveOperatorKeys(first.accountId)).length, 1);
+  assert.equal((await endpointsOf(first.accountId)).length, 1);
+});
+
+test("a retry after the set-password email failed sends it again", async () => {
+  const { provisionAccount } = await import("./operator.ts");
+  const email = newEmail();
+  const body = {
+    email,
+    name: "Pat",
+    webhookUrl: "https://hooks.example.test/contracts/org-mail",
+  };
+
+  await assert.rejects(
+    provisionAccount(body, {
+      database: db(),
+      emailService: {
+        send: () => Promise.reject(new Error("The mail service is down.")),
+      } as never,
+    }),
+  );
+  assert.equal((await capturedTo(email)).length, 0);
+
+  const retry = await provision(body);
+
+  assert.equal(retry.status, 201);
+  assert.equal(((await retry.json()) as Provisioned).created, false);
+  assert.equal((await capturedTo(email)).length, 1);
+});

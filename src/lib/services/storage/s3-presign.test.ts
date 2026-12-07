@@ -62,6 +62,23 @@ test("s3 direct upload signs the declared size, so the store refuses any other s
   );
 });
 
+test("s3 direct upload carries no body checksum, which the browser's real PDF would fail", async () => {
+  const upload = await createS3PresignedUpload({
+    contentLength: 1234,
+    env,
+    expiresInSeconds: BLOB_UPLOAD_LIFETIME_SECONDS,
+    pathname: PATHNAME,
+  });
+  const names = [...new URL(upload.url).searchParams.keys()].map((name) =>
+    name.toLowerCase(),
+  );
+
+  assert.deepEqual(
+    names.filter((name) => name.includes("checksum")),
+    [],
+  );
+});
+
 test("s3 direct upload refuses a size that is missing, empty or over the upload limit", async () => {
   for (const contentLength of [
     undefined,

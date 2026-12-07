@@ -336,6 +336,55 @@ async function sendSetPasswordEmail(
 }
 
 /**
+ * Runs one account's credential change at a time. A retry that arrives
+ * while the first call is still running waits for it, so each call sees
+ * the keys and endpoint the last one left and never leaves two working.
+ * The lock is held on its own connection; the work uses the pool.
+ */
+async function withAccountLock<T>(
+  accountId: string,
+  database: DbPool,
+  run: () => Promise<T>,
+): Promise<T> {
+  const client = await database.connect();
+  const lockKey = `operator-account:${accountId}`;
+
+  try {
+    await client.query("select pg_advisory_lock(hashtextextended($1, 0))", [
+      lockKey,
+    ]);
+
+    try {
+      return await run();
+    } finally {
+      await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", [
+        lockKey,
+      ]);
+    }
+  } finally {
+    client.release();
+  }
+}
+
+/** The person has not chosen a password yet. */
+async function hasNoPassword(
+  userId: string,
+  database: DbPool,
+): Promise<boolean> {
+  const row = await queryOne<{ id: string }>(
+    database,
+    `
+      select id from public.account
+      where "userId" = $1 and "providerId" = 'credential'
+      limit 1
+    `,
+    [userId],
+  );
+
+  return row === null;
+}
+
+/**
  * A new key and endpoint for the account, then the operator's earlier ones
  * revoked and removed. Made first, so the account is never left without
  * working credentials if a step fails.
@@ -429,24 +478,30 @@ export async function provisionAccount(
     }
   }
 
-  const credentials = await replaceCredentials(
-    account,
-    input.webhookUrl,
-    database,
-    env,
-    { ipAddress, userAgent },
-  );
-
-  if (created) {
-    const url = await issueSetPasswordLink(account.id, database, env);
-
-    await sendSetPasswordEmail(
+  const credentials = await withAccountLock(account.id, database, async () => {
+    const made = await replaceCredentials(
       account,
-      url,
-      emailService ?? createEmailService({ env }),
+      input.webhookUrl,
+      database,
       env,
+      { ipAddress, userAgent },
     );
-  }
+
+    // Until the person chooses a password, every call sends the link: a
+    // retry after a failed send must not leave them without one.
+    if (await hasNoPassword(account.id, database)) {
+      const url = await issueSetPasswordLink(account.id, database, env);
+
+      await sendSetPasswordEmail(
+        account,
+        url,
+        emailService ?? createEmailService({ env }),
+        env,
+      );
+    }
+
+    return made;
+  });
 
   await recordSystemAuditEvent(
     {
@@ -505,31 +560,30 @@ export async function rotateAccountCredentials(
     );
   }
 
-  let webhookUrl: string;
+  const credentials = await withAccountLock(account.id, database, async () => {
+    let webhookUrl: string;
 
-  if (input.webhookUrl !== undefined && input.webhookUrl !== null) {
-    webhookUrl = checkWebhookUrl(input.webhookUrl, env);
-  } else {
-    const current = (await listWebhookEndpoints(account.id, database)).find(
-      (endpoint) => endpoint.description === OPERATOR_WEBHOOK_DESCRIPTION,
-    );
-
-    if (!current) {
-      throw new OperatorError(
-        "This account has no operator webhook. Send webhookUrl.",
+    if (input.webhookUrl !== undefined && input.webhookUrl !== null) {
+      webhookUrl = checkWebhookUrl(input.webhookUrl, env);
+    } else {
+      const current = (await listWebhookEndpoints(account.id, database)).find(
+        (endpoint) => endpoint.description === OPERATOR_WEBHOOK_DESCRIPTION,
       );
+
+      if (!current) {
+        throw new OperatorError(
+          "This account has no operator webhook. Send webhookUrl.",
+        );
+      }
+
+      webhookUrl = current.url;
     }
 
-    webhookUrl = current.url;
-  }
-
-  const credentials = await replaceCredentials(
-    account,
-    webhookUrl,
-    database,
-    env,
-    { ipAddress, userAgent },
-  );
+    return replaceCredentials(account, webhookUrl, database, env, {
+      ipAddress,
+      userAgent,
+    });
+  });
 
   await recordSystemAuditEvent(
     {
