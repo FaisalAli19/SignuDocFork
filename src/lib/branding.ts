@@ -105,9 +105,15 @@ export function buildBranding(
     };
   }
 
-  const accountName = account?.displayName?.trim() || null;
-  const organizationName =
-    accountName ?? (settings.organizationName?.trim() || null);
+  const installName = settings.organizationName?.trim() || null;
+  const requestedName = account?.displayName?.trim() || null;
+  // A name the install (or SignuDoc) goes by is never an account's, even
+  // one saved before the install took it.
+  const accountName =
+    requestedName && !isReservedDisplayName(requestedName, installName)
+      ? requestedName
+      : null;
+  const organizationName = accountName ?? installName;
   const installLogoUrl =
     settings.logoVersion === null
       ? null
@@ -130,6 +136,30 @@ export function buildBranding(
     supportAddress: settings.supportAddress,
     termsUrl: settings.termsUrl,
   };
+}
+
+function foldName(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Whether an account's name is one the install itself goes by: its own
+ * name, or SignuDoc's. Case, spacing and compatibility forms are ignored.
+ */
+export function isReservedDisplayName(
+  name: string,
+  installName: string | null,
+): boolean {
+  const folded = foldName(name);
+
+  return (
+    folded === foldName(SIGNUDOC_NAME) ||
+    (installName !== null && folded === foldName(installName))
+  );
 }
 
 /** Branding as a page may have it: without the account's email address. */

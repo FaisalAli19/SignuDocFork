@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 
 import { checkLogoUpload, type LogoContentType } from "./brand-logo.ts";
 import { normalizeBrandColor } from "./brand-color.ts";
-import { buildBranding, type Branding } from "./branding.ts";
+import {
+  buildBranding,
+  isReservedDisplayName,
+  type Branding,
+} from "./branding.ts";
 import { getDb, queryOne, type DbExecutor } from "./db/connection.ts";
 import { hashOpaqueToken } from "./services/opaque-tokens.ts";
 import {
@@ -109,7 +113,7 @@ export function parseAccountBrandingInput(
     }
 
     // Signers would take an account under the site's own name for the site.
-    if (installName && sameName(displayName, installName)) {
+    if (displayName && isReservedDisplayName(displayName, installName)) {
       throw new AccountBrandingError(
         "Choose a name other than the site's own name.",
       );
@@ -117,13 +121,6 @@ export function parseAccountBrandingInput(
   }
 
   return { brandColor, displayName };
-}
-
-function sameName(first: string, second: string): boolean {
-  const fold = (value: string) =>
-    value.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
-
-  return fold(first) === fold(second);
 }
 
 type BrandingRow = {

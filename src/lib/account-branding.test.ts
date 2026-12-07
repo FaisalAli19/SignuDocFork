@@ -260,3 +260,21 @@ test("an account cannot take the install's own name", () => {
     { brandColor: null, displayName: "Install Org Press" },
   );
 });
+
+test("an account cannot take SignuDoc's name, and a name the install takes later stops showing", () => {
+  assert.throws(
+    () => parseAccountBrandingInput({ displayName: "signudoc" }),
+    /the site's own name/,
+  );
+
+  // Saved before the install was renamed to the same name.
+  const branding = buildBranding(installSettings(), {
+    ...ACCOUNT,
+    displayName: "INSTALL  org",
+  });
+
+  assert.equal(branding.productName, "Install Org");
+  assert.equal(branding.emailSender, null);
+  // The rest of the account's branding still shows.
+  assert.equal(branding.brandColor, "#aa3300");
+});
