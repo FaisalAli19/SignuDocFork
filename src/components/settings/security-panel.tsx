@@ -37,6 +37,8 @@ const EVENT_LABELS: Record<SystemAuditEvent["event"], string> = {
   logo_changed: "Logo changed",
   part11_mode_changed: "Part 11 mode changed",
   password_changed: "Password changed",
+  operator_account_provisioned: "Account set up by the operator",
+  operator_credentials_rotated: "New API key and webhook from the operator",
   password_reset: "Password reset by email link",
   reauthentication_failed: "Wrong password while signing",
   role_changed: "Role changed",
@@ -141,6 +143,8 @@ function describeEvent(event: SystemAuditEvent): string {
       ]
         .filter(Boolean)
         .join(", ");
+    case "operator_account_provisioned":
+      return metadata.created === true ? "new account" : "existing account";
     case "team_created":
     case "team_deleted":
     case "team_updated":
