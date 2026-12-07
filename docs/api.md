@@ -212,6 +212,15 @@ curl -X POST https://sign.example.com/api/v1/uploads -H "Authorization: Bearer s
 curl -X PUT "<url>" -H "content-type: application/pdf" --data-binary @big.pdf
 ```
 
+On an install that stores files in an S3 bucket, give the PDF's size when
+asking for the URL. The size is signed into the URL, so the PUT must carry
+exactly that many bytes, and `headers` includes `content-length`:
+
+```sh
+curl -X POST https://sign.example.com/api/v1/uploads -H "Authorization: Bearer sdk_…" \
+  -H "content-type: application/json" -d "{\"size\": $(wc -c < big.pdf)}"
+```
+
 Then create the envelope with JSON instead of a form, naming the upload:
 
 ```sh

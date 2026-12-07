@@ -127,21 +127,24 @@ const S3_ENV = {
 
 test("on S3 a direct upload is a presigned PUT for the user's own pending key", async () => {
   const upload = await authorizeS3DirectUpload({
-    body: { pathname: UPLOAD_KEY },
+    body: { pathname: UPLOAD_KEY, size: 1234 },
     env: S3_ENV,
     userId: USER_ID,
   });
 
   assert.equal(upload.method, "PUT");
-  assert.deepEqual(upload.headers, { "content-type": "application/pdf" });
+  assert.deepEqual(upload.headers, {
+    "content-length": "1234",
+    "content-type": "application/pdf",
+  });
   assert.equal(new URL(upload.url).pathname, `/documents/${UPLOAD_KEY}`);
 });
 
 test("on S3 a direct upload outside the user's pending folder is refused", async () => {
   for (const body of [
-    { pathname: UPLOAD_KEY },
-    { pathname: "uploads/user_abc123/../other.pdf" },
-    { pathname: 42 },
+    { pathname: UPLOAD_KEY, size: 1234 },
+    { pathname: "uploads/user_abc123/../other.pdf", size: 1234 },
+    { pathname: 42, size: 1234 },
     null,
   ]) {
     await assert.rejects(
@@ -149,6 +152,19 @@ test("on S3 a direct upload outside the user's pending folder is refused", async
         body,
         env: S3_ENV,
         userId: body?.pathname === UPLOAD_KEY ? "someone_else" : USER_ID,
+      }),
+      DirectUploadRequestError,
+    );
+  }
+});
+
+test("on S3 a direct upload without a size within the limit is refused", async () => {
+  for (const size of [undefined, "1234", 0, MAX_UPLOAD_SIZE_BYTES + 1]) {
+    await assert.rejects(
+      authorizeS3DirectUpload({
+        body: { pathname: UPLOAD_KEY, size },
+        env: S3_ENV,
+        userId: USER_ID,
       }),
       DirectUploadRequestError,
     );

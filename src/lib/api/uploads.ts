@@ -62,11 +62,17 @@ export async function issueApiUpload(
     issueToken = issueSignedToken,
     now = Date.now(),
     presign = presignUrl,
+    size,
   }: {
     env?: EnvSource;
     issueToken?: IssueToken;
     now?: number;
     presign?: Presign;
+    /**
+     * The PDF's size in bytes. Required on S3 storage, where it is signed
+     * into the URL; Blob enforces the limit itself and ignores it.
+     */
+    size?: number;
   } = {},
 ): Promise<ApiUpload> {
   const uploadId = randomUUID();
@@ -78,6 +84,7 @@ export async function issueApiUpload(
 
   if (resolveStorageDriver(env) === "s3") {
     const upload = await createS3PresignedUpload({
+      contentLength: size as number,
       env,
       expiresInSeconds: UPLOAD_URL_LIFETIME_MS / 1000,
       now,

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { s3UploadSource } from "./driver.ts";
-import { createS3PresignedUpload } from "./s3-presign.ts";
+import { MAX_UPLOAD_SIZE_BYTES } from "../../types/domain.ts";
+import { createS3PresignedUpload, UploadSizeError } from "./s3-presign.ts";
 
 const env = {
   S3_ACCESS_KEY_ID: "access-key",
@@ -16,6 +17,7 @@ const BLOB_UPLOAD_LIFETIME_SECONDS = 10 * 60;
 
 test("s3 direct upload issues a presigned PUT limited to the pathname and PDF type", async () => {
   const upload = await createS3PresignedUpload({
+    contentLength: 1234,
     env,
     expiresInSeconds: BLOB_UPLOAD_LIFETIME_SECONDS,
     now: Date.UTC(2026, 11, 7, 12),
@@ -24,7 +26,10 @@ test("s3 direct upload issues a presigned PUT limited to the pathname and PDF ty
   const url = new URL(upload.url);
 
   assert.equal(upload.method, "PUT");
-  assert.deepEqual(upload.headers, { "content-type": "application/pdf" });
+  assert.deepEqual(upload.headers, {
+    "content-length": "1234",
+    "content-type": "application/pdf",
+  });
   assert.equal(upload.expiresAt, "2026-12-07T12:10:00.000Z");
   assert.equal(url.origin, "https://example-account.r2.cloudflarestorage.com");
   assert.equal(url.pathname, `/documents/${PATHNAME}`);
@@ -41,9 +46,54 @@ test("s3 direct upload issues a presigned PUT limited to the pathname and PDF ty
   assert.equal(url.searchParams.get("X-Amz-Date"), "20261207T120000Z");
 });
 
+test("s3 direct upload signs the declared size, so the store refuses any other size", async () => {
+  const upload = await createS3PresignedUpload({
+    contentLength: 1234,
+    env,
+    expiresInSeconds: BLOB_UPLOAD_LIFETIME_SECONDS,
+    pathname: PATHNAME,
+  });
+
+  assert.ok(
+    new URL(upload.url).searchParams
+      .get("X-Amz-SignedHeaders")
+      ?.split(";")
+      .includes("content-length"),
+  );
+});
+
+test("s3 direct upload refuses a size that is missing, empty or over the upload limit", async () => {
+  for (const contentLength of [
+    undefined,
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    MAX_UPLOAD_SIZE_BYTES + 1,
+  ]) {
+    await assert.rejects(
+      createS3PresignedUpload({
+        contentLength: contentLength as number,
+        env,
+        expiresInSeconds: BLOB_UPLOAD_LIFETIME_SECONDS,
+        pathname: PATHNAME,
+      }),
+      UploadSizeError,
+    );
+  }
+
+  await createS3PresignedUpload({
+    contentLength: MAX_UPLOAD_SIZE_BYTES,
+    env,
+    expiresInSeconds: BLOB_UPLOAD_LIFETIME_SECONDS,
+    pathname: PATHNAME,
+  });
+});
+
 test("s3 direct upload refuses a lifetime longer than the Blob one", async () => {
   await assert.rejects(
     createS3PresignedUpload({
+      contentLength: 1234,
       env,
       expiresInSeconds: BLOB_UPLOAD_LIFETIME_SECONDS + 1,
       pathname: PATHNAME,

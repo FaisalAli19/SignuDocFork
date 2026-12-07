@@ -9,6 +9,7 @@ import {
   alwaysRequiredFieldTypes,
   fieldTypes,
   MAX_SIGNERS_CEILING,
+  MAX_UPLOAD_SIZE_BYTES,
   signatureMeanings,
 } from "../types/domain.ts";
 
@@ -914,6 +915,25 @@ export function buildOpenApiDocument(
       },
       "/uploads": {
         post: {
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  properties: {
+                    size: {
+                      description:
+                        "The PDF's size in bytes. Required on installs that store files in an S3 bucket, where the PUT must carry exactly this many bytes.",
+                      maximum: MAX_UPLOAD_SIZE_BYTES,
+                      minimum: 1,
+                      type: "integer",
+                    },
+                  },
+                  type: "object",
+                },
+              },
+            },
+            required: false,
+          },
           responses: {
             "201": {
               content: {
@@ -922,7 +942,7 @@ export function buildOpenApiDocument(
                 },
               },
               description:
-                "Where to PUT the PDF (url, method, headers) and the uploadId to create the envelope with. Only on installs that store files in Vercel Blob.",
+                "Where to PUT the PDF (url, method, headers) and the uploadId to create the envelope with. Only on installs that store files in Vercel Blob or an S3 bucket.",
             },
             ...errors,
           },

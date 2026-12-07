@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { UploadSizeError } from "../services/storage/s3-presign.ts";
 import { issueApiUpload, pendingUploadKeyFor } from "./uploads.ts";
 
 const USER = "4f7d0a9e-0d0b-4a43-9b8a-1f1d7e8f2a10";
@@ -55,6 +56,7 @@ test("on S3 storage an upload is a presigned PUT into the pending folder", async
   const upload = await issueApiUpload(USER, {
     env: S3_ENV,
     now: Date.UTC(2026, 11, 7, 12),
+    size: 1234,
   });
 
   assert.deepEqual(Object.keys(upload).sort(), [
@@ -66,7 +68,10 @@ test("on S3 storage an upload is a presigned PUT into the pending folder", async
     "url",
   ]);
   assert.equal(upload.method, "PUT");
-  assert.deepEqual(upload.headers, { "content-type": "application/pdf" });
+  assert.deepEqual(upload.headers, {
+    "content-length": "1234",
+    "content-type": "application/pdf",
+  });
   assert.equal(upload.expiresAt, "2026-12-07T12:10:00.000Z");
 
   const url = new URL(upload.url);
@@ -75,4 +80,8 @@ test("on S3 storage an upload is a presigned PUT into the pending folder", async
     url.pathname,
     `/documents/${pendingUploadKeyFor(USER, upload.uploadId)}`,
   );
+});
+
+test("on S3 storage an upload needs its size", async () => {
+  await assert.rejects(issueApiUpload(USER, { env: S3_ENV }), UploadSizeError);
 });

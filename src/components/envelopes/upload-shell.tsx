@@ -275,7 +275,7 @@ function UploadShellLayout({
 // Sends the PDF to an S3 bucket with a presigned PUT from /api/uploads.
 async function uploadToS3(uploadKey: string, file: File) {
   const authorization = await fetch("/api/uploads", {
-    body: JSON.stringify({ pathname: uploadKey }),
+    body: JSON.stringify({ pathname: uploadKey, size: file.size }),
     headers: { "content-type": "application/json" },
     method: "POST",
   });
@@ -289,7 +289,14 @@ async function uploadToS3(uploadKey: string, file: File) {
     method: string;
     url: string;
   };
-  const upload = await fetch(url, { body: file, headers, method });
+  // The browser sets content-length from the file itself and will not take
+  // it as a header; the signed size is the file's own.
+  const sendHeaders = Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => name.toLowerCase() !== "content-length",
+    ),
+  );
+  const upload = await fetch(url, { body: file, headers: sendHeaders, method });
 
   if (!upload.ok) {
     throw new Error("The upload did not finish.");
