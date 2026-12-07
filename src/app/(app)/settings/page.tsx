@@ -2,6 +2,7 @@ import { ApiKeysPanel } from "@/components/settings/api-keys-panel";
 import { OrganizationSettings } from "@/components/settings/organization-settings";
 import { SettingsShell } from "@/components/settings/settings-shell";
 import { UpdatesPanel } from "@/components/settings/updates-panel";
+import { WebhooksPanel } from "@/components/settings/webhooks-panel";
 import { isAdminUser } from "@/lib/auth/admin";
 import { accountClosureBlock } from "@/lib/account";
 import { getAuthSession } from "@/lib/auth/server";
@@ -54,6 +55,11 @@ export default async function SettingsPage() {
         // Administrators manage every key, their own included, in the
         // organization settings above.
         <ApiKeysPanel owner="account" />
+      ) : null}
+      {session && !isAdmin && !settings.hosted ? (
+        // Administrators manage the install's endpoints in the organization
+        // settings above.
+        <WebhooksPanel owner="account" />
       ) : null}
       {isAdmin ? <UpdatesPanel initialStatus={getUpdateStatus(null)} /> : null}
     </div>

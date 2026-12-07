@@ -66,6 +66,7 @@ let routes: {
   templateEnvelopes: { POST: Handler };
   templates: { GET: ListHandler };
   voidRoute: { POST: Handler };
+  webhookDeliveries: { GET: ListHandler };
 };
 
 function db(): pg.Pool {
@@ -100,6 +101,9 @@ before(async () => {
     )) as never,
     templates: (await import(`${app}/templates/route.ts`)) as never,
     voidRoute: (await import(`${app}/envelopes/[id]/void/route.ts`)) as never,
+    webhookDeliveries: (await import(
+      `${app}/webhook-deliveries/route.ts`
+    )) as never,
   };
 });
 
@@ -373,4 +377,70 @@ test("an admin key lists the admin's own envelopes, as before", async () => {
 
   assert.deepEqual(listed.sort(), [admin.draftId, admin.envelopeId].sort());
   assert.ok(!listed.includes(other.envelopeId));
+});
+
+async function addDelivery(ownerUserId: string | null, envelopeId: string) {
+  const endpointId = `we_${randomUUID().replaceAll("-", "")}`;
+  const deliveryId = `msg_${randomUUID().replaceAll("-", "")}`;
+
+  // Owned by the user, so removing the test's users removes these too.
+  await db().query(
+    `
+      insert into webhook_endpoints (
+        id, url, secret_encrypted, events, created_at, updated_at,
+        owner_user_id, created_by
+      ) values ($1, 'https://hooks.example.test/', 'x', '{envelope.sent}', 1, 1, $2, $2)
+    `,
+    [endpointId, ownerUserId],
+  );
+  await db().query(
+    `
+      insert into webhook_deliveries (
+        id, endpoint_id, event_type, envelope_id, payload, status,
+        created_at, updated_at
+      ) values ($1, $2, 'envelope.sent', $3, '{}', 'delivered', 1, 1)
+    `,
+    [deliveryId, endpointId, envelopeId],
+  );
+
+  return { deliveryId, endpointId };
+}
+
+test("GET /webhook-deliveries with an account key lists only deliveries to its endpoints", async () => {
+  const a = await createAccount("user");
+  const b = await createAccount("user");
+  const admin = await createAccount("admin");
+  const mine = await addDelivery(a.userId, a.envelopeId);
+  const theirs = await addDelivery(b.userId, b.envelopeId);
+  const wide = await addDelivery(null, b.envelopeId);
+
+  try {
+    const response = await routes.webhookDeliveries.GET(
+      call(a.key, "/webhook-deliveries?limit=100"),
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      ((await response.json()) as { data: { id: string }[] }).data.map(
+        (delivery) => delivery.id,
+      ),
+      [mine.deliveryId],
+    );
+
+    // A key that acts for the organization keeps the whole install's view.
+    const all = await routes.webhookDeliveries.GET(
+      call(admin.key, "/webhook-deliveries?limit=100"),
+    );
+    const ids = ((await all.json()) as { data: { id: string }[] }).data.map(
+      (delivery) => delivery.id,
+    );
+
+    for (const expected of [mine, theirs, wide]) {
+      assert.ok(ids.includes(expected.deliveryId));
+    }
+  } finally {
+    await db().query(`delete from webhook_endpoints where id = $1`, [
+      wide.endpointId,
+    ]);
+  }
 });

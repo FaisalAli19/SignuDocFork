@@ -334,9 +334,14 @@ optional description. The signing secret (`whsec_…`) is shown once, then.
 "Send test" sends a `webhook.test` event at once and says how your app
 answered.
 
-Endpoints belong to the whole install: each one gets events for every
-envelope, whoever sent it. `data.owner` says whose envelope it is, so an app
-can ignore the ones that are not its own. An install can have 10 endpoints.
+Endpoints an administrator adds there belong to the whole install: each
+one gets events for every envelope, whoever sent it. `data.owner` says whose
+envelope it is, so an app can ignore the ones that are not its own. An
+install can have 10 of them.
+
+Any account can also add its own endpoints, under Settings, Webhooks. An
+endpoint made by an account gets only that account's envelopes, and only
+that account sees and changes it. Each account can have 10.
 
 ### Events
 
@@ -444,7 +449,9 @@ day. On Pro you can run it more often by changing the schedule of
 `/api/internal/webhooks` in `vercel.json`, for example to `*/5 * * * *`.
 
 If your app was down, `GET /api/v1/webhook-deliveries?since=…` lists what
-it missed, with the same payloads. `since` counts from when each delivery
+it missed, with the same payloads. A key an administrator made lists every
+delivery on the install; any other key lists only the deliveries to its own
+account's endpoints. `since` counts from when each delivery
 was queued, which is when its event happened, not when it was sent.
 Deliveries can arrive out of order, as one can still be retrying while a
 later one gets through, so the newest event your app has is not a safe

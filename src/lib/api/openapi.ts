@@ -906,7 +906,7 @@ export function buildOpenApiDocument(
                 },
               },
               description:
-                "Webhook deliveries to every endpoint, newest first, each with the payload it carried (null until its first try).",
+                "Webhook deliveries, newest first, each with the payload it carried (null until its first try). A key an administrator made gets deliveries to every endpoint; any other key only those to its own account's endpoints.",
             },
             ...errors,
           },

@@ -10,8 +10,18 @@ import {
 import type { WebhookDeliverySummary } from "@/lib/webhooks/log";
 
 // Webhook endpoints: where the install tells other apps that an envelope
-// changed. Administrators only. A signing secret is shown once, right after
+// changed. Administrators manage the install's own, which get every
+// envelope (owner "admin"); any account manages its own, which get only its
+// envelopes (owner "account"). A signing secret is shown once, right after
 // it is made, and never again.
+
+export type WebhooksPanelProps = {
+  owner?: "account" | "admin";
+};
+
+function apiBaseFor(owner: "account" | "admin") {
+  return owner === "account" ? "/api/account/webhooks" : "/api/admin/webhooks";
+}
 
 const GENERIC_ERROR_MESSAGE = "Something went wrong. Please try again.";
 const WEBHOOK_DOCS_URL =
@@ -84,10 +94,12 @@ function deliveryTone(status: WebhookDeliverySummary["status"]) {
  * off (`paused`) nothing is sent, so Send again waits for it to be on.
  */
 function DeliveryLog({
+  apiBase,
   endpointId,
   paused,
   refreshKey,
 }: {
+  apiBase: string;
   endpointId: string;
   paused: boolean;
   refreshKey: number;
@@ -108,7 +120,7 @@ function DeliveryLog({
     void (async () => {
       try {
         const { ok, payload } = await call(
-          `/api/admin/webhooks/${encodeURIComponent(endpointId)}/deliveries`,
+          `${apiBase}/${encodeURIComponent(endpointId)}/deliveries`,
         );
 
         if (!cancelled) {
@@ -129,7 +141,7 @@ function DeliveryLog({
     return () => {
       cancelled = true;
     };
-  }, [endpointId, refreshKey, revision]);
+  }, [apiBase, endpointId, refreshKey, revision]);
 
   function refresh() {
     setActionError(null);
@@ -142,7 +154,7 @@ function DeliveryLog({
 
     try {
       const { ok, payload } = await call(
-        `/api/admin/webhooks/deliveries/${encodeURIComponent(id)}/resend`,
+        `${apiBase}/deliveries/${encodeURIComponent(id)}/resend`,
         { method: "POST" },
       );
 
@@ -272,7 +284,8 @@ function DeliveryList({
   );
 }
 
-export function WebhooksPanel() {
+export function WebhooksPanel({ owner = "admin" }: WebhooksPanelProps = {}) {
+  const apiBase = apiBaseFor(owner);
   const [endpoints, setEndpoints] = useState<WebhookEndpoint[] | null>(null);
   // A failed read of the list, with its own Try again, kept apart from the
   // error of an action so neither hides the other.
@@ -303,7 +316,7 @@ export function WebhooksPanel() {
 
     void (async () => {
       try {
-        const { ok, payload } = await call("/api/admin/webhooks");
+        const { ok, payload } = await call(apiBase);
 
         if (cancelled) {
           return;
@@ -327,7 +340,7 @@ export function WebhooksPanel() {
     return () => {
       cancelled = true;
     };
-  }, [revision]);
+  }, [apiBase, revision]);
 
   // Wakes the panel when the earliest switch-over ends, so its New secret
   // button comes back without reloading the page.
@@ -392,7 +405,7 @@ export function WebhooksPanel() {
     setNotice(null);
 
     try {
-      const { ok, payload } = await call("/api/admin/webhooks", {
+      const { ok, payload } = await call(apiBase, {
         body: JSON.stringify({ description, events, url }),
         method: "POST",
       });
@@ -428,7 +441,7 @@ export function WebhooksPanel() {
     setError(null);
     setNotice(null);
 
-    const base = `/api/admin/webhooks/${encodeURIComponent(endpoint.id)}`;
+    const base = `${apiBase}/${encodeURIComponent(endpoint.id)}`;
 
     try {
       const { ok, payload } =
@@ -518,8 +531,12 @@ export function WebhooksPanel() {
           >
             Standard Webhooks
           </a>{" "}
-          way. Endpoints get events for every envelope on this install. If the
-          app does not answer, the event is tried again for about two days.
+          way.{" "}
+          {owner === "account"
+            ? "Endpoints here get events for your own envelopes only."
+            : "Endpoints here get events for every envelope on this install."}{" "}
+          If the app does not answer, the event is tried again for about two
+          days.
         </p>
       </div>
 
@@ -774,6 +791,7 @@ export function WebhooksPanel() {
               </div>
               {openLogId === endpoint.id ? (
                 <DeliveryLog
+                  apiBase={apiBase}
                   endpointId={endpoint.id}
                   paused={!endpoint.enabled}
                   refreshKey={revision}

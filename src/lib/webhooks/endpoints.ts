@@ -19,11 +19,17 @@ import { type WebhookEventType } from "./events.ts";
 import { parseWebhookUrl, WebhookUrlError } from "./safe-post.ts";
 import { generateWebhookSecret } from "./signing.ts";
 
-// Webhook endpoints: where the install sends envelope events. They belong
-// to the whole install, as the email domain does, so only administrators
-// add, change or remove them, and each change is on the install's audit
-// trail. The signing secret is shown once, when it is made, and kept
-// encrypted.
+// Webhook endpoints: where the install sends envelope events. An
+// install-wide endpoint (no owner) belongs to the whole install, as the
+// email domain does: only administrators add, change or remove it, and it
+// gets every envelope's events. An endpoint an account owns gets only that
+// account's envelopes, and only that account manages it. Every change is
+// on the install's audit trail. The signing secret is shown once, when it
+// is made, and kept encrypted.
+//
+// Each function takes the owner it works on: null for the install-wide
+// endpoints, or an account's id. An endpoint of another owner is "not
+// found", whoever asks.
 
 export const MAX_WEBHOOK_ENDPOINTS = 10;
 /** How long the old secret keeps signing after a rotation. */
@@ -52,6 +58,9 @@ export type WebhookEndpoint = {
   updatedAt: number;
   url: string;
 };
+
+/** Whose endpoints: null for the install's own, or an account's user id. */
+export type WebhookOwner = string | null;
 
 export type WebhookActor = {
   email: string;
@@ -103,6 +112,28 @@ export function parseWebhookDescription(value: unknown): string | null {
   return description.length <= 200 ? description : null;
 }
 
+/**
+ * The install's own endpoints are for administrators; an account's are for
+ * that account alone.
+ */
+async function requireOwner(
+  actor: WebhookActor,
+  owner: WebhookOwner,
+  tx: DbExecutor,
+) {
+  if (owner === null) {
+    await requireAdmin(actor, tx);
+    return;
+  }
+
+  if (owner !== actor.userId) {
+    throw new WebhookEndpointError(
+      "Only the account that owns these endpoints can do this.",
+      403,
+    );
+  }
+}
+
 async function requireAdmin(actor: WebhookActor, tx: DbExecutor) {
   // Locked, so a role removal that lands at the same moment is seen.
   const row = await queryOne<{ role: string }>(
@@ -138,50 +169,72 @@ function checkedUrl(value: unknown, env: EnvSource): string {
 }
 
 export async function listWebhookEndpoints(
+  owner: WebhookOwner = null,
   database: DbExecutor = getDb(),
 ): Promise<WebhookEndpoint[]> {
   return queryMany<WebhookEndpoint>(
     database,
-    `SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints ORDER BY created_at, id`,
+    `
+      SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints
+      WHERE owner_user_id IS NOT DISTINCT FROM $1
+      ORDER BY created_at, id
+    `,
+    [owner],
   );
 }
 
 export async function getWebhookEndpoint(
   id: string,
+  owner: WebhookOwner = null,
   database: DbExecutor = getDb(),
 ): Promise<WebhookEndpoint | null> {
   return queryOne<WebhookEndpoint>(
     database,
-    `SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints WHERE id = $1`,
-    [id],
+    `
+      SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints
+      WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $2
+    `,
+    [id, owner],
   );
 }
 
 /** Adds an endpoint. Returns its secret, which is never shown again. */
 export async function createWebhookEndpoint(
   actor: WebhookActor,
-  input: { description: string; events: WebhookEventType[]; url: unknown },
+  input: {
+    description: string;
+    events: WebhookEventType[];
+    /** The account that owns it; null or left out for the install's own. */
+    ownerUserId?: WebhookOwner;
+    url: unknown;
+  },
   options: { database?: DbPool; env?: EnvSource } = {},
 ): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
   const env = options.env ?? process.env;
+  const owner = input.ownerUserId ?? null;
   const url = checkedUrl(input.url, env);
   const secret = generateWebhookSecret();
   const id = `we_${randomUUID().replaceAll("-", "")}`;
   const createdAt = nowInSeconds();
 
   const endpoint = await withTransaction(async (tx) => {
-    await requireAdmin(actor, tx);
+    await requireOwner(actor, owner, tx);
     // One at a time, so two requests cannot both slip under the limit.
     await tx.query(`LOCK TABLE webhook_endpoints IN SHARE ROW EXCLUSIVE MODE`);
 
+    // Counted per owner: each account, and the install's own, on its own.
     const count = await queryOne<{ count: number }>(
       tx,
-      `SELECT count(*)::int AS count FROM webhook_endpoints`,
+      `
+        SELECT count(*)::int AS count FROM webhook_endpoints
+        WHERE owner_user_id IS NOT DISTINCT FROM $1
+      `,
+      [owner],
     );
 
     if ((count?.count ?? 0) >= MAX_WEBHOOK_ENDPOINTS) {
       throw new WebhookEndpointError(
-        `An install can have up to ${String(MAX_WEBHOOK_ENDPOINTS)} webhook endpoints. Remove one first.`,
+        `${owner === null ? "An install" : "An account"} can have up to ${String(MAX_WEBHOOK_ENDPOINTS)} webhook endpoints. Remove one first.`,
         409,
       );
     }
@@ -191,8 +244,8 @@ export async function createWebhookEndpoint(
       `
         INSERT INTO webhook_endpoints (
           id, url, description, secret_encrypted, events, enabled,
-          created_by, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, true, $6, $7, $7)
+          created_by, created_at, updated_at, owner_user_id
+        ) VALUES ($1, $2, $3, $4, $5, true, $6, $7, $7, $8)
         RETURNING ${ENDPOINT_COLUMNS}
       `,
       [
@@ -203,6 +256,7 @@ export async function createWebhookEndpoint(
         input.events,
         actor.userId,
         createdAt,
+        owner,
       ],
     );
 
@@ -211,7 +265,7 @@ export async function createWebhookEndpoint(
         ...auditFields(actor),
         createdAt,
         event: "webhook_endpoint_created",
-        metadata: { endpointId: id, events: input.events, url },
+        metadata: { endpointId: id, events: input.events, owner, url },
       },
       tx,
     );
@@ -232,19 +286,28 @@ export async function updateWebhookEndpoint(
     events?: WebhookEventType[];
     url?: unknown;
   },
-  options: { database?: DbPool; env?: EnvSource } = {},
+  options: {
+    database?: DbPool;
+    env?: EnvSource;
+    ownerUserId?: WebhookOwner;
+  } = {},
 ): Promise<WebhookEndpoint> {
   const env = options.env ?? process.env;
+  const owner = options.ownerUserId ?? null;
   const url = input.url === undefined ? undefined : checkedUrl(input.url, env);
   const updatedAt = nowInSeconds();
 
   return withTransaction(async (tx) => {
-    await requireAdmin(actor, tx);
+    await requireOwner(actor, owner, tx);
 
     const before = await queryOne<WebhookEndpoint>(
       tx,
-      `SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints WHERE id = $1 FOR UPDATE`,
-      [id],
+      `
+        SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints
+        WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $2
+        FOR UPDATE
+      `,
+      [id, owner],
     );
 
     if (!before) {
@@ -286,7 +349,7 @@ export async function updateWebhookEndpoint(
           ...auditFields(actor),
           createdAt: updatedAt,
           event: "webhook_endpoint_changed",
-          metadata: { endpointId: id, url: after!.url, ...changed },
+          metadata: { endpointId: id, owner, url: after!.url, ...changed },
         },
         tx,
       );
@@ -306,14 +369,19 @@ export async function updateWebhookEndpoint(
 export async function rotateWebhookSecret(
   actor: WebhookActor,
   id: string,
-  options: { database?: DbPool; env?: EnvSource } = {},
+  options: {
+    database?: DbPool;
+    env?: EnvSource;
+    ownerUserId?: WebhookOwner;
+  } = {},
 ): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
   const env = options.env ?? process.env;
+  const owner = options.ownerUserId ?? null;
   const secret = generateWebhookSecret();
   const rotatedAt = nowInSeconds();
 
   return withTransaction(async (tx) => {
-    await requireAdmin(actor, tx);
+    await requireOwner(actor, owner, tx);
 
     const endpoint = await queryOne<WebhookEndpoint>(
       tx,
@@ -323,7 +391,7 @@ export async function rotateWebhookSecret(
             previous_secret_expires_at = $2,
             secret_encrypted = $3,
             updated_at = $4
-        WHERE id = $1
+        WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $5
           AND (previous_secret_expires_at IS NULL
             OR previous_secret_expires_at <= $4)
         RETURNING ${ENDPOINT_COLUMNS}
@@ -333,6 +401,7 @@ export async function rotateWebhookSecret(
         rotatedAt + SECRET_ROTATION_OVERLAP_SECONDS,
         sealWebhookSecret(secret, env),
         rotatedAt,
+        owner,
       ],
     );
 
@@ -343,9 +412,10 @@ export async function rotateWebhookSecret(
         tx,
         `
           SELECT previous_secret_expires_at AS "previousSecretExpiresAt"
-          FROM webhook_endpoints WHERE id = $1
+          FROM webhook_endpoints
+          WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $2
         `,
-        [id],
+        [id, owner],
       );
 
       if (!existing) {
@@ -363,7 +433,12 @@ export async function rotateWebhookSecret(
         ...auditFields(actor),
         createdAt: rotatedAt,
         event: "webhook_endpoint_changed",
-        metadata: { endpointId: id, secretRotated: true, url: endpoint.url },
+        metadata: {
+          endpointId: id,
+          owner,
+          secretRotated: true,
+          url: endpoint.url,
+        },
       },
       tx,
     );
@@ -377,14 +452,19 @@ export async function deleteWebhookEndpoint(
   actor: WebhookActor,
   id: string,
   database: DbPool = getDb(),
+  owner: WebhookOwner = null,
 ): Promise<void> {
   await withTransaction(async (tx) => {
-    await requireAdmin(actor, tx);
+    await requireOwner(actor, owner, tx);
 
     const removed = await queryOne<{ url: string }>(
       tx,
-      `DELETE FROM webhook_endpoints WHERE id = $1 RETURNING url`,
-      [id],
+      `
+        DELETE FROM webhook_endpoints
+        WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $2
+        RETURNING url
+      `,
+      [id, owner],
     );
 
     if (!removed) {
@@ -395,7 +475,7 @@ export async function deleteWebhookEndpoint(
       {
         ...auditFields(actor),
         event: "webhook_endpoint_deleted",
-        metadata: { endpointId: id, url: removed.url },
+        metadata: { endpointId: id, owner, url: removed.url },
       },
       tx,
     );

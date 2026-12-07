@@ -1,7 +1,5 @@
-import { NextResponse } from "next/server";
-
-import { rotateWebhookSecret } from "@/lib/webhooks/endpoints";
-import { handleWebhookAdmin, noStore } from "@/lib/webhooks/admin-route";
+import { rotateEndpointResponse } from "@/lib/webhooks/endpoint-routes";
+import { handleWebhookAdmin } from "@/lib/webhooks/admin-route";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -13,9 +11,7 @@ export function POST(request: Request, context: RouteContext) {
     async (actor) => {
       const { id } = await context.params;
 
-      return NextResponse.json(await rotateWebhookSecret(actor, id), {
-        headers: noStore,
-      });
+      return rotateEndpointResponse(actor, null, id);
     },
   );
 }
