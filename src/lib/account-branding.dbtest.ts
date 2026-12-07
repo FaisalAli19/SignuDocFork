@@ -293,3 +293,34 @@ test("clearing the name and color goes back to the install's", async () => {
   assert.equal(branding.productName, "Install Org");
   assert.equal(branding.emailSender, null);
 });
+
+test("an account cannot save the install's own name", async () => {
+  const account = await createAccount();
+  const client = await db().connect();
+
+  // The install's name is set only inside this transaction, which is rolled
+  // back: other tests share the settings row.
+  try {
+    await client.query("begin");
+    await client.query(
+      `
+        insert into public.app_settings (
+          id, signup_mode, organization_name, created_at, updated_at
+        )
+        values (true, 'open', 'Install Org', 1, 1)
+        on conflict (id) do update set organization_name = 'Install Org'
+      `,
+    );
+    await assert.rejects(
+      saveAccountBranding(
+        account.userId,
+        { brandColor: null, displayName: "INSTALL ORG" },
+        client,
+      ),
+      /the site's own name/,
+    );
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
+});

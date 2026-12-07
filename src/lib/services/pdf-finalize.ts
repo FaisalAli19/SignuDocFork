@@ -79,14 +79,20 @@ const defaultSealer: PdfSealer = (pdfDocument, purpose) =>
  * without waiting on a pool that its own concurrent requests have filled.
  */
 export async function loadInstallSealer(
-  givenBranding?: Branding,
+  ownerBranding?: Branding,
 ): Promise<PdfSealer> {
   const identity = await getSealIdentity();
-  // The name in the seal: the envelope owner's, when the caller gives it.
-  const branding = givenBranding ?? (await getBranding());
+  // The seal is the install's: its name signs it. The envelope owner's own
+  // name, when it has one, is only mentioned in the reason.
+  const branding = await getBranding();
+  const senderName = ownerBranding?.emailSender?.name ?? null;
 
   return (pdfDocument, purpose) =>
-    saveInstallSealedPdf(pdfDocument, purpose, { branding, identity });
+    saveInstallSealedPdf(pdfDocument, purpose, {
+      branding,
+      identity,
+      senderName,
+    });
 }
 
 const CERTIFICATE_FINGERPRINT_VERSION = 1;

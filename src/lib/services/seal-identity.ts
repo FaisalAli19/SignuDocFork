@@ -257,8 +257,12 @@ export async function saveInstallSealedPdf(
     database,
     env = process.env,
     identity,
+    senderName = null,
   }: {
+    /** The install's branding. */
     branding?: Branding;
+    /** The sending account's own name, when it has one. */
+    senderName?: string | null;
     database?: DbPool;
     env?: EnvSource;
     identity?: SealIdentity;
@@ -267,17 +271,44 @@ export async function saveInstallSealedPdf(
   const sealIdentity = identity ?? (await getSealIdentity({ database, env }));
   const branding = givenBranding ?? (await getBranding(env));
   const timestampUrl = readEnv(env, "SEAL_TIMESTAMP_URL") ?? null;
-  const options: SealOptions = {
-    contactInfo: branding.supportAddress ?? "",
-    name: branding.organizationName ?? branding.productName,
+
+  return sealForTheLongTerm(
+    pdfDocument,
+    sealIdentity,
+    buildSealOptions(branding, purpose, timestampUrl, senderName),
+  );
+}
+
+/**
+ * What the seal says. The signer of the seal is always the install, whose
+ * key it is. An account's own name, which the account chose itself, is
+ * only mentioned in the reason, marked as such: the install's key does not
+ * vouch for it.
+ */
+export function buildSealOptions(
+  installBranding: Branding,
+  purpose: SealPurpose,
+  timestampUrl: string | null,
+  senderName: string | null = null,
+): SealOptions {
+  const productName = installBranding.productName;
+  const sentBy = senderName
+    ? `${senderName} (name chosen by the sender)`
+    : null;
+
+  return {
+    contactInfo: installBranding.supportAddress ?? "",
+    name: installBranding.organizationName ?? productName,
     reason:
       purpose === "signed-document"
-        ? `Signed with ${branding.productName}; sealed so that later changes are detectable`
-        : `${branding.productName} audit certificate`,
+        ? sentBy
+          ? `Sent by ${sentBy} and signed with ${productName}; sealed so that later changes are detectable`
+          : `Signed with ${productName}; sealed so that later changes are detectable`
+        : sentBy
+          ? `${productName} audit certificate for a document sent by ${sentBy}`
+          : `${productName} audit certificate`,
     timestampUrl,
   };
-
-  return sealForTheLongTerm(pdfDocument, sealIdentity, options);
 }
 
 /**

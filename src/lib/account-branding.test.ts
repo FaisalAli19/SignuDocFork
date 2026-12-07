@@ -17,6 +17,7 @@ import {
   publicBranding,
 } from "./branding.ts";
 import { createEmailService } from "./services/email.ts";
+import { buildSealOptions } from "./services/seal-identity.ts";
 import { withSenderName } from "./services/email-addresses.ts";
 import { buildSigningInvitationEmail } from "./services/signing-invitation-email.ts";
 import { resolveSettings } from "./settings.ts";
@@ -213,5 +214,49 @@ test("account logos are stored per account and version", () => {
   assert.equal(
     accountLogoKey("user-a", "abc123"),
     "account-branding/user-a/abc123",
+  );
+});
+
+test("the seal names the install, not the account: the install's key does not vouch for a name an account chose", () => {
+  const install = buildBranding(installSettings());
+  const options = buildSealOptions(
+    install,
+    "signed-document",
+    null,
+    "Alpha Press",
+  );
+
+  assert.equal(options.name, "Install Org");
+  assert.match(options.reason, /Alpha Press \(name chosen by the sender\)/);
+  assert.match(
+    buildSealOptions(install, "certificate", null, "Alpha Press").reason,
+    /Alpha Press \(name chosen by the sender\)/,
+  );
+  assert.equal(
+    buildSealOptions(install, "signed-document", null, null).reason,
+    "Signed with Install Org; sealed so that later changes are detectable",
+  );
+});
+
+test("an account cannot take the install's own name", () => {
+  for (const displayName of ["Install Org", "  install   org "]) {
+    assert.throws(
+      () =>
+        parseAccountBrandingInput(
+          { displayName },
+          { installName: "Install Org" },
+        ),
+      (error: unknown) =>
+        error instanceof AccountBrandingError &&
+        /the site's own name/.test(error.message),
+    );
+  }
+
+  assert.deepEqual(
+    parseAccountBrandingInput(
+      { displayName: "Install Org Press" },
+      { installName: "Install Org" },
+    ),
+    { brandColor: null, displayName: "Install Org Press" },
   );
 });

@@ -10,7 +10,11 @@ import {
   StorageObjectNotFoundError,
   type StorageService,
 } from "./services/storage.ts";
-import { getSettings, type ResolvedSettings } from "./settings.ts";
+import {
+  getSettings,
+  readStoredSettings,
+  type ResolvedSettings,
+} from "./settings.ts";
 
 // An account's own name, logo and color.
 //
@@ -69,7 +73,10 @@ function blankToNull(value: unknown): unknown {
  * The name and color as an account sent them, tidied. Empty or left out
  * means the install's. Throws with the message the form shows.
  */
-export function parseAccountBrandingInput(input: unknown): {
+export function parseAccountBrandingInput(
+  input: unknown,
+  { installName = null }: { installName?: string | null } = {},
+): {
   brandColor: string | null;
   displayName: string | null;
 } {
@@ -100,9 +107,23 @@ export function parseAccountBrandingInput(input: unknown): {
     if (displayName.length > MAX_ACCOUNT_DISPLAY_NAME_LENGTH) {
       throw new AccountBrandingError(DISPLAY_NAME_MESSAGE);
     }
+
+    // Signers would take an account under the site's own name for the site.
+    if (installName && sameName(displayName, installName)) {
+      throw new AccountBrandingError(
+        "Choose a name other than the site's own name.",
+      );
+    }
   }
 
   return { brandColor, displayName };
+}
+
+function sameName(first: string, second: string): boolean {
+  const fold = (value: string) =>
+    value.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
+
+  return fold(first) === fold(second);
 }
 
 type BrandingRow = {
@@ -152,7 +173,10 @@ export async function saveAccountBranding(
   database: DbExecutor = getDb(),
   now = Math.floor(Date.now() / 1000),
 ): Promise<AccountBranding> {
-  const parsed = parseAccountBrandingInput(input);
+  // The hosted service's name is fixed and not stored; an install's is.
+  const parsed = parseAccountBrandingInput(input, {
+    installName: (await readStoredSettings(database))?.organizationName ?? null,
+  });
   const row = await queryOne<BrandingRow>(
     database,
     `
