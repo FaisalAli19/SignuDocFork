@@ -730,3 +730,82 @@ test("RESEND_REGION picks a known Resend region and ignores anything else", () =
   assert.deepEqual(resendRegionOption({ RESEND_REGION: "mars-1" }), {});
   assert.deepEqual(resendRegionOption({}), {});
 });
+
+const MAILGUN_ENV = {
+  EMAIL_DRIVER: "mailgun",
+  MAILGUN_API_KEY: "key-test",
+  MAILGUN_DOMAIN: "mg.acme.com",
+};
+
+async function mailgunStatus(
+  senderAddress: string | null,
+  env: Record<string, string> = MAILGUN_ENV,
+) {
+  const readyMarks: boolean[] = [];
+  const status = await getEmailStatus({
+    env,
+    recordReady: async (ready: boolean) => {
+      readyMarks.push(ready);
+    },
+    settings: resolveSettings({ ...stored, senderAddress }, env),
+  });
+
+  return { readyMarks, status };
+}
+
+test("on Mailgun the status names the sending domain and asks Resend nothing", async () => {
+  const { readyMarks, status } = await mailgunStatus("sign@acme.com");
+
+  assert.deepEqual(status, {
+    domain: "mg.acme.com",
+    senderAddress: "sign@acme.com",
+    senderOnDomain: true,
+    state: "mailgun",
+  });
+  assert.deepEqual(readyMarks, [true]);
+});
+
+test("on Mailgun with no sender set, mail goes out from the sending domain", async () => {
+  const { status } = await mailgunStatus(null);
+
+  assert.equal(status.state, "mailgun");
+  assert.equal(
+    "senderAddress" in status && status.senderAddress,
+    "noreply@mg.acme.com",
+  );
+});
+
+test("on Mailgun a sender outside the sending domain is flagged and not marked ready", async () => {
+  const { readyMarks, status } = await mailgunStatus("sign@other.example");
+
+  assert.deepEqual(status, {
+    domain: "mg.acme.com",
+    senderAddress: "sign@other.example",
+    senderOnDomain: false,
+    state: "mailgun",
+  });
+  assert.deepEqual(readyMarks, [false]);
+});
+
+test("on Mailgun a missing key or domain means email is not connected", async () => {
+  const { readyMarks, status } = await mailgunStatus("sign@acme.com", {
+    EMAIL_DRIVER: "mailgun",
+    MAILGUN_DOMAIN: "mg.acme.com",
+  });
+
+  assert.deepEqual(status, { state: "mailgun_missing_config" });
+  assert.deepEqual(readyMarks, []);
+});
+
+test("on Mailgun without its settings email needs attention even if it once worked", () => {
+  const onceReady = resolveSettings(
+    { ...stored, emailReadyAt: 1_800_000_000 },
+    {},
+  );
+
+  assert.equal(
+    emailNeedsAttention(onceReady, { EMAIL_DRIVER: "mailgun" }),
+    true,
+  );
+  assert.equal(emailNeedsAttention(onceReady, MAILGUN_ENV), false);
+});

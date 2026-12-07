@@ -7,9 +7,11 @@ import {
   isResendTestSender,
 } from "./services/email-addresses.ts";
 import {
+  canSendEmail,
   isCaptureEmailDriverAllowed,
   resolveEmailDriver,
 } from "./services/email.ts";
+import { mailgunFallbackSenderAddress } from "./services/email/mailgun.ts";
 import {
   getSettings,
   markEmailReady,
@@ -72,6 +74,20 @@ export type EmailStatus =
       senderAddress: string;
     }
   | { state: "ready"; domain: string; senderAddress: string }
+  /**
+   * Sending through Mailgun (EMAIL_DRIVER=mailgun) from its sending domain.
+   * The domain is set up in Mailgun, not here. senderOnDomain is false when
+   * the From address is on another domain, whose mail would fail SPF and
+   * DKIM checks and land in spam.
+   */
+  | {
+      state: "mailgun";
+      domain: string;
+      senderAddress: string;
+      senderOnDomain: boolean;
+    }
+  /** EMAIL_DRIVER=mailgun without MAILGUN_API_KEY and MAILGUN_DOMAIN. */
+  | { state: "mailgun_missing_config" }
   | { state: "error"; message: string; senderAddress: string };
 
 /** The parts of the Resend SDK used here. Replaced by a fake in tests. */
@@ -379,6 +395,56 @@ async function findDomain(
   };
 }
 
+/** True when the From domain lines up with the Mailgun sending domain. */
+function isOnSendingDomain(senderDomain: string, sendingDomain: string) {
+  return (
+    senderDomain === sendingDomain ||
+    sendingDomain.endsWith(`.${senderDomain}`) ||
+    senderDomain.endsWith(`.${sendingDomain}`)
+  );
+}
+
+async function inspectMailgun({
+  env = process.env,
+  recordReady,
+  settings,
+}: Pick<
+  EmailStatusOptions,
+  "env" | "recordReady" | "settings"
+>): Promise<Inspection> {
+  const base = {
+    client: null,
+    domainId: null,
+    markReady: async () => undefined,
+  };
+
+  if (!canSendEmail(env)) {
+    return { ...base, status: { state: "mailgun_missing_config" } };
+  }
+
+  const resolvedSettings = settings ?? (await getSettings(env));
+  const markReady =
+    recordReady ??
+    ((ready: boolean) => defaultRecordReady(ready, resolvedSettings));
+  const domain = readEnv(env, "MAILGUN_DOMAIN")!.toLowerCase();
+  const senderAddress = extractEmailAddress(
+    buildEmailAddresses(resolvedSettings, mailgunFallbackSenderAddress(env))
+      .senderAddress,
+  );
+  const senderDomain = getAddressDomain(senderAddress);
+  const senderOnDomain = Boolean(
+    senderDomain && isOnSendingDomain(senderDomain, domain),
+  );
+
+  await markReady(senderOnDomain);
+
+  return {
+    ...base,
+    markReady,
+    status: { domain, senderAddress, senderOnDomain, state: "mailgun" },
+  };
+}
+
 // Finds out everything short of the domain's DNS records, which cost one
 // more request and are fetched by whoever needs them.
 async function inspectEmail({
@@ -401,6 +467,10 @@ async function inspectEmail({
             state: "capture_refused",
           },
     };
+  }
+
+  if (!domainsClient && resolveEmailDriver(env) === "mailgun") {
+    return inspectMailgun({ env, recordReady, settings });
   }
 
   const client = domainsClient ?? createDomainsClient(env);
@@ -573,6 +643,10 @@ export function emailNeedsAttention(
   try {
     if (resolveEmailDriver(env) === "capture") {
       return !isCaptureEmailDriverAllowed(env);
+    }
+
+    if (resolveEmailDriver(env) === "mailgun" && !canSendEmail(env)) {
+      return true;
     }
   } catch {
     return true;

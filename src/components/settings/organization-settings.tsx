@@ -764,6 +764,7 @@ function EmailSetupPanel() {
   const canSendTest =
     status !== null &&
     status.state !== "missing_key" &&
+    status.state !== "mailgun_missing_config" &&
     status.state !== "capture" &&
     status.state !== "capture_refused";
 
@@ -1046,6 +1047,38 @@ function describeEmailStatus(status: EmailStatus): {
         ],
         ready: false,
         title: "Email could not be checked",
+      };
+    case "mailgun":
+      return status.senderOnDomain
+        ? {
+            lines: [
+              `Sending through Mailgun from ${status.domain}. Emails go out from ${status.senderAddress}.`,
+              "The domain and its DNS records are managed in Mailgun. Send yourself a test email to check it.",
+            ],
+            ready: true,
+            title: "Email is set up",
+          }
+        : {
+            lines: [
+              `Sending through Mailgun from ${status.domain}, but emails go out from ${status.senderAddress}, which is on another domain. Mail from it fails the domain checks and may land in spam.`,
+              `Enter an address at ${status.domain} (or the domain it belongs to) in "Send email from" above and save.`,
+            ],
+            ready: false,
+            title: "Use an address on the Mailgun domain",
+          };
+    case "mailgun_missing_config":
+      return {
+        lines: [
+          "This site is set to send through Mailgun but has no Mailgun key or domain, so it cannot send anything: no sign-up confirmations and no signing invitations.",
+        ],
+        ready: false,
+        steps: [
+          {
+            text: "Set MAILGUN_API_KEY (a sending key for the domain) and MAILGUN_DOMAIN (the sending domain) where this site runs. Add MAILGUN_REGION=eu for a domain in Mailgun's EU region.",
+          },
+          { text: "Restart or redeploy the app, then reload this page." },
+        ],
+        title: "Email is not connected",
       };
   }
 }

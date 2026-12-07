@@ -317,3 +317,34 @@ test("self-hosted notice with S3 storage names a storage provider, not the organ
   assert.doesNotMatch(text, /its own storage/);
   assert.doesNotMatch(text, /Vercel/);
 });
+
+test("an install sending through Mailgun names Mailgun, not Resend, as the email provider", () => {
+  const deployment = resolveSignerPrivacyDeployment({
+    EMAIL_DRIVER: "mailgun",
+    STORAGE_DRIVER: "s3",
+    VERCEL: "1",
+  });
+
+  assert.equal(deployment.email, "mailgun");
+
+  for (const hosting of ["vercel", "self-hosted"] as const) {
+    for (const storage of ["blob", "local", "s3"] as const) {
+      const text = buildSignerPrivacyProcessorsText("Acme Documents", {
+        email: "mailgun",
+        hosting,
+        storage,
+      });
+
+      assert.match(text, /\(Mailgun\)/);
+      assert.doesNotMatch(text, /Resend/);
+    }
+  }
+
+  assert.match(
+    buildSignerPrivacyProcessorsText("Acme Documents", {
+      hosting: "vercel",
+      storage: "blob",
+    }),
+    /\(Resend\)/,
+  );
+});
