@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import { type Branding } from "./branding.ts";
+import { getOwnerBranding } from "./account-branding.ts";
+import { accountSenderFields, type Branding } from "./branding.ts";
 import { removeUnclaimedEnvelopeCertificates } from "./certificate-cleanup.ts";
 import {
   type DbExecutor,
@@ -78,7 +79,7 @@ import {
   parseSignatureMeaning,
   signatureMeaningLabel,
 } from "./part11.ts";
-import { getBranding, readStoredSettings } from "./settings.ts";
+import { readStoredSettings } from "./settings.ts";
 import { type RecipientRole, type SignatureMeaning } from "./types/domain.ts";
 import { importPdfDocument } from "./services/document-import.ts";
 import {
@@ -1776,6 +1777,7 @@ function buildVoidNotificationEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "void_notification" as const,
@@ -3361,7 +3363,7 @@ export async function sendDraftEnvelope(
   let branding: Branding;
 
   try {
-    branding = await getBranding();
+    branding = await getOwnerBranding(userId, database);
     invitationMessageIds.set(
       firstSigner.id,
       (
@@ -3704,7 +3706,7 @@ export async function correctSentEnvelopeSigner(
   // Read settings before taking the envelope lock: an uncached read inside the
   // transaction borrows a second pool connection, and overlapping corrections
   // holding the others while they wait on the lock would starve it.
-  const branding = await getBranding();
+  const branding = await getOwnerBranding(userId, database);
   const emailAddresses = emailService ? null : await resolveEmailAddresses();
 
   return withTransaction(async (tx) => {
@@ -4253,7 +4255,9 @@ async function voidSentEnvelopeOnce(
   const storedCertificateKeys: string[] = [];
   // The seal's key and the install's name, read before the transaction:
   // sealing inside it then needs no second connection from the pool.
-  const seal = await loadInstallSealer();
+  const seal = await loadInstallSealer(
+    await getOwnerBranding(userId, database),
+  );
 
   await withTransaction(async (tx) => {
     // Taken before the certificates are made. They have fixed keys, so a
@@ -4427,7 +4431,7 @@ async function voidSentEnvelopeOnce(
   });
 
   if (emailService && invitedSigners.length > 0) {
-    const branding = await getBranding().catch(() => null);
+    const branding = await getOwnerBranding(userId, database).catch(() => null);
 
     await Promise.all(
       invitedSigners.map(async (signer) => {

@@ -12,7 +12,11 @@ import {
   readEnv,
   type EnvSource,
 } from "../utils/env.ts";
-import { buildEmailAddresses, type EmailAddresses } from "./email-addresses.ts";
+import {
+  buildEmailAddresses,
+  withSenderName,
+  type EmailAddresses,
+} from "./email-addresses.ts";
 import { CAPTURED_MESSAGE_ID_PREFIX } from "./captured-email.ts";
 import {
   createMailgunEmailService,
@@ -71,6 +75,11 @@ export function fitsAsAttachments(
 export type TransactionalEmailMessage = {
   /** Not allowed in sendBatch: Resend's batch endpoint takes none. */
   attachments?: EmailAttachment[];
+  /**
+   * The display name in From, in place of the install's: the name of the
+   * account an envelope belongs to. The address stays the install's.
+   */
+  fromName?: string;
   htmlBody?: string;
   replyTo?: string;
   subject: string;
@@ -167,7 +176,7 @@ function buildResendPayload(
           })),
         }
       : {}),
-    from: config.senderAddress,
+    from: withSenderName(config.senderAddress, message.fromName),
     html: message.htmlBody,
     replyTo: message.replyTo ?? config.supportAddress ?? undefined,
     subject: message.subject,

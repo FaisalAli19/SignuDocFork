@@ -13,7 +13,8 @@ import {
 } from "@/lib/brand-color";
 import { LOGO_CONTENT_TYPES, MAX_LOGO_BYTES } from "@/lib/branding";
 
-// The install's own logo and color, on the Organization tab in Settings.
+// The install's own logo and color, on the Organization tab in Settings,
+// or an account's own, shown on that account's envelopes.
 //
 // The logo is saved as soon as it is chosen. The color is part of the form
 // around this panel and is saved with it.
@@ -21,6 +22,8 @@ import { LOGO_CONTENT_TYPES, MAX_LOGO_BYTES } from "@/lib/branding";
 const GENERIC_ERROR_MESSAGE = "Something went wrong. Please try again.";
 
 type BrandingPanelProps = {
+  /** An account's own logo and color, for its envelopes. The install's by default. */
+  owner?: "account" | "install";
   brandColor: string;
   brandColorError?: string;
   disabled: boolean;
@@ -32,6 +35,7 @@ type BrandingPanelProps = {
 type LogoResponse = { error?: string; logoUrl?: string | null } | null;
 
 export function BrandingPanel({
+  owner = "install",
   brandColor,
   brandColorError,
   disabled,
@@ -57,11 +61,14 @@ export function BrandingPanel({
     setLogoBusy(file ? "uploading" : "removing");
 
     try {
-      const response = await fetch("/api/admin/logo", {
-        body: file,
-        headers: file ? { "content-type": "application/octet-stream" } : {},
-        method: file ? "PUT" : "DELETE",
-      });
+      const response = await fetch(
+        owner === "account" ? "/api/account/branding/logo" : "/api/admin/logo",
+        {
+          body: file,
+          headers: file ? { "content-type": "application/octet-stream" } : {},
+          method: file ? "PUT" : "DELETE",
+        },
+      );
       const payload = (await response.json().catch(() => null)) as LogoResponse;
 
       if (!response.ok || !payload || payload.logoUrl === undefined) {
@@ -103,6 +110,8 @@ export function BrandingPanel({
   }
 
   const busy = disabled || logoBusy !== null;
+  // The install's form keeps the ids it always had.
+  const idPrefix = owner === "account" ? "account-" : "";
 
   return (
     <div className="space-y-5 border-t border-(--border) pt-8">
@@ -111,9 +120,9 @@ export function BrandingPanel({
           Logo and color
         </h3>
         <p className="max-w-2xl text-sm leading-6 text-(--secondary)">
-          Optional. Your logo goes in the header of this site, on the pages
-          signers see and at the top of emails. Your color is used for buttons
-          and links.
+          {owner === "account"
+            ? "Optional. On the documents you send, your logo goes in the header of the pages signers see and at the top of the emails they get, and your color is used for buttons and links. Left empty, the site's own are used."
+            : "Optional. Your logo goes in the header of this site, on the pages signers see and at the top of emails. Your color is used for buttons and links."}
         </p>
       </div>
 
@@ -127,7 +136,9 @@ export function BrandingPanel({
               <BrandLogo src={logoUrl} />
             ) : (
               <span className="text-sm leading-6 text-(--tertiary)">
-                No logo yet. The header shows your organization&rsquo;s name.
+                {owner === "account"
+                  ? "No logo yet. Signers see the site\u2019s logo, or your name."
+                  : "No logo yet. The header shows your organization\u2019s name."}
               </span>
             )}
           </div>
@@ -180,7 +191,7 @@ export function BrandingPanel({
         <div className="well space-y-4 p-4">
           <label
             className="block text-[0.8125rem] font-semibold text-(--secondary)"
-            htmlFor="brand-color"
+            htmlFor={`${idPrefix}brand-color`}
           >
             Brand color
           </label>
@@ -194,13 +205,13 @@ export function BrandingPanel({
               value={typedColor ?? DEFAULT_BRAND_COLOR}
             />
             <input
-              aria-describedby="brand-color-description"
+              aria-describedby={`${idPrefix}brand-color-description`}
               aria-invalid={brandColorError ? true : undefined}
               autoCapitalize="none"
               autoComplete="off"
               className="field-input w-36 font-mono"
               disabled={disabled}
-              id="brand-color"
+              id={`${idPrefix}brand-color`}
               maxLength={16}
               name="brand-color"
               onChange={(event) => onBrandColorChange(event.target.value)}
@@ -236,7 +247,7 @@ export function BrandingPanel({
           {brandColorError ? (
             <p
               className="text-xs font-semibold text-(--danger)"
-              id="brand-color-description"
+              id={`${idPrefix}brand-color-description`}
               role="alert"
             >
               {brandColorError}
@@ -244,7 +255,7 @@ export function BrandingPanel({
           ) : (
             <p
               className="text-xs leading-5 text-(--tertiary)"
-              id="brand-color-description"
+              id={`${idPrefix}brand-color-description`}
             >
               {darkened
                 ? "This color is too light for white text to be read on it, so a darker shade of it is used."

@@ -1,4 +1,5 @@
-import { type Branding } from "./branding.ts";
+import { brandingForEnvelope } from "./account-branding.ts";
+import { accountSenderFields, type Branding } from "./branding.ts";
 import {
   formatDeadline,
   isEnvelopeExpired,
@@ -17,7 +18,6 @@ import {
   type EnvelopeRecord,
 } from "./schemas/envelope.ts";
 import { type SignerRecord } from "./schemas/signer.ts";
-import { getBranding } from "./settings.ts";
 import {
   lockEnvelopeAuditChain,
   recordAuditEvent,
@@ -319,6 +319,7 @@ function buildReminderEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: automatic
@@ -610,7 +611,11 @@ async function deliverReminder(
     reminderMessageId = (
       await emailService.send(
         buildReminderEmail({
-          branding: await getBranding(),
+          branding: await brandingForEnvelope(
+            persisted.envelopeId,
+            undefined,
+            database,
+          ),
           envelopeId: persisted.envelopeId,
           envelopeTitle: persisted.envelopeTitle,
           expiresAt: persisted.envelopeExpiresAt,

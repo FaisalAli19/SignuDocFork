@@ -81,6 +81,7 @@ test("a neutral install goes by the organization's name and links", () => {
   assert.deepEqual(buildBranding(resolveSettings(stored, {})), {
     brandColor: null,
     contactUrl: null,
+    emailSender: null,
     hosted: false,
     logoUrl: null,
     organizationName: "Acme Corp",

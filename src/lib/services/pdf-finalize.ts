@@ -28,6 +28,7 @@ import {
   flattenFormUnlessSigned,
   loadSourceDocument,
 } from "./pdf-signed-source.ts";
+import { type Branding } from "../branding.ts";
 import { getBranding } from "../settings.ts";
 import {
   finishSignerSignedPdf,
@@ -77,9 +78,12 @@ const defaultSealer: PdfSealer = (pdfDocument, purpose) =>
  * connection, so a caller can seal while it holds one in a transaction
  * without waiting on a pool that its own concurrent requests have filled.
  */
-export async function loadInstallSealer(): Promise<PdfSealer> {
+export async function loadInstallSealer(
+  givenBranding?: Branding,
+): Promise<PdfSealer> {
   const identity = await getSealIdentity();
-  const branding = await getBranding();
+  // The name in the seal: the envelope owner's, when the caller gives it.
+  const branding = givenBranding ?? (await getBranding());
 
   return (pdfDocument, purpose) =>
     saveInstallSealedPdf(pdfDocument, purpose, { branding, identity });

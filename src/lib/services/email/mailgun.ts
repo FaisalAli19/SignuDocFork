@@ -1,5 +1,5 @@
 import { readEnv, type EnvSource } from "../../utils/env.ts";
-import { type EmailAddresses } from "../email-addresses.ts";
+import { type EmailAddresses, withSenderName } from "../email-addresses.ts";
 import type {
   EmailDeliveryResult,
   EmailSendOptions,
@@ -62,7 +62,10 @@ function buildForm(
   const form = new FormData();
   const replyTo = message.replyTo ?? addresses.supportAddress;
 
-  form.append("from", addresses.senderAddress);
+  form.append(
+    "from",
+    withSenderName(addresses.senderAddress, message.fromName),
+  );
   form.append("to", message.to);
   form.append("subject", message.subject);
   form.append("text", message.textBody);

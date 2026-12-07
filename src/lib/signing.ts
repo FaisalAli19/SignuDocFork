@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 
-import { type Branding } from "./branding.ts";
+import { brandingForEnvelope, getOwnerBranding } from "./account-branding.ts";
+import { accountSenderFields, type Branding } from "./branding.ts";
 import { removeUnclaimedEnvelopeCertificates } from "./certificate-cleanup.ts";
 import {
   type DbExecutor,
@@ -46,11 +47,7 @@ import {
   signerRecordSchema,
   type CopyRecipientRecord,
 } from "./schemas/signer.ts";
-import {
-  getBranding,
-  readStoredSettings,
-  resolveSettings,
-} from "./settings.ts";
+import { readStoredSettings, resolveSettings } from "./settings.ts";
 import {
   checkSigningCredentials,
   describeSigningCredentialFailure,
@@ -424,6 +421,7 @@ function buildCompletionSenderEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "completion_notification" as const,
@@ -476,6 +474,7 @@ function buildDeclineNotificationEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "decline_notification" as const,
@@ -534,6 +533,7 @@ function buildCompletionSignerEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "completion_notification" as const,
@@ -1265,7 +1265,7 @@ async function sendCompletionEmails(input: {
   const attach = fitsAsAttachments(attachments);
   const senderName = normalizeSenderName(input.sender);
   const issuedAt = Math.floor(Date.now() / 1000);
-  const branding = await getBranding();
+  const branding = await brandingForEnvelope(input.envelopeId);
   // Signers first, then the people who only get a copy: the place in this
   // list is part of each message's idempotency key.
   const recipients = [
@@ -1492,7 +1492,7 @@ export async function sendSignerEmailCode(
   }
 
   const issued = issueEmailCode();
-  const branding = await getBranding();
+  const branding = await getOwnerBranding(context.envelope.userId, database);
   // Claim the resend window and save the code in one statement, so two
   // tabs cannot both send, leaving one emailed code already replaced.
   const presentedTokenHash = hashOpaqueToken(token);
@@ -1584,6 +1584,7 @@ export async function sendSignerEmailCode(
 
   try {
     delivery = await emailService.send({
+      ...accountSenderFields(branding),
       htmlBody: body.htmlBody,
       subject: subjectForSigner(
         `Your code for "${context.envelope.title}"`,
@@ -3150,7 +3151,7 @@ async function submitSigningOnce(
         try {
           const delivery = await emailService.send(
             buildSigningInvitationEmail({
-              branding: await getBranding(),
+              branding: await getOwnerBranding(context.envelope.userId),
               envelopeTitle: context.envelope.title,
               expiresAt: nextSignerDeadline,
               role: nextSignerDelivery.role,
@@ -3231,7 +3232,9 @@ async function submitSigningOnce(
 
     // The seal's key and the install's name, read before the transaction:
     // sealing inside it then needs no second connection from the pool.
-    const seal = await loadInstallSealer();
+    const seal = await loadInstallSealer(
+      await getOwnerBranding(context.envelope.userId),
+    );
     // Set once this submission may have stored the final files.
     let finalArtifactsStored = false;
     let finalArtifacts: Awaited<ReturnType<typeof finalizeEnvelope>>;
@@ -3666,7 +3669,9 @@ async function declineSigningOnce(
   const storedCertificateKeys: string[] = [];
   // The seal's key and the install's name, read before the transaction:
   // sealing inside it then needs no second connection from the pool.
-  const seal = await loadInstallSealer();
+  const seal = await loadInstallSealer(
+    await getOwnerBranding(context.envelope.userId),
+  );
 
   await withTransaction(async (tx) => {
     await lockSentEnvelope(context.envelope.id, tx);
@@ -3875,7 +3880,7 @@ async function declineSigningOnce(
   try {
     const delivery = await emailService.send(
       buildDeclineNotificationEmail({
-        branding: await getBranding(),
+        branding: await getOwnerBranding(context.envelope.userId),
         declineReason,
         envelopeId: context.envelope.id,
         envelopeTitle: context.envelope.title,
