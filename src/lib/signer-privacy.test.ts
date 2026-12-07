@@ -306,3 +306,14 @@ test("buildSignerPrivacyNotice formats retention and support contact from settin
   );
   assert.equal(indefinite.contact, null);
 });
+
+test("self-hosted notice with S3 storage names a storage provider, not the organization's own storage", () => {
+  const text = buildSignerPrivacyProcessorsText("Acme Documents", {
+    hosting: "self-hosted",
+    storage: "s3",
+  });
+
+  assert.match(text, /its file storage provider/);
+  assert.doesNotMatch(text, /its own storage/);
+  assert.doesNotMatch(text, /Vercel/);
+});

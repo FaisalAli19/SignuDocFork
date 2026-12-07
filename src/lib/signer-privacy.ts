@@ -105,6 +105,10 @@ export function buildSignerPrivacyProcessorsText(
     return `${intro} ${hostClause} alongside its database. Any hosting or database provider it uses, file storage (Vercel Blob) and the email provider (Resend) process your information for ${processorTarget}. Some are based in the United States; ${EEA_TRANSFER_CLAUSE}`;
   }
 
+  if (deployment.storage === "s3") {
+    return `${intro} ${hostClause} alongside its database. Any hosting or database provider it uses, its file storage provider and the email provider (Resend) process your information for ${processorTarget}. Where any of those services are based in the United States and ${EEA_TRANSFER_CLAUSE.slice("where ".length)}`;
+  }
+
   return `${intro} ${hostClause} and stores documents on its own storage alongside its database. Any hosting or database provider it uses, and the email provider (Resend) when emails are sent, process your information for ${processorTarget}. Where any of those services are based in the United States and ${EEA_TRANSFER_CLAUSE.slice("where ".length)}`;
 }
 
