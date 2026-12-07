@@ -64,6 +64,12 @@ export type ApiKeySummary = {
 
 export type ApiKeyPrincipal = {
   apiKey: {
+    /**
+     * True for a key an administrator made while they are still one. Only
+     * such a key may use the few endpoints that cover the whole install;
+     * any other key acts as its own account alone.
+     */
+    actsForOrganization: boolean;
     id: string;
     name: string;
     scope: ApiKeyScope;
@@ -646,7 +652,13 @@ export async function authenticateApiKey(
   }
 
   return {
-    apiKey: { id: row.id, name: row.name, scope: row.scope },
+    apiKey: {
+      // A key past the check above whose maker was an administrator still is.
+      actsForOrganization: row.createdAsAdmin,
+      id: row.id,
+      name: row.name,
+      scope: row.scope,
+    },
     user: { email: row.email, id: row.userId, name: row.userName },
   };
 }

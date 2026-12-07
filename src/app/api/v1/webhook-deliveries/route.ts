@@ -33,7 +33,14 @@ export async function GET(request: Request) {
     request,
     "read",
     "api_webhook_deliveries_failure",
-    async () => {
+    async ({ apiKey }) => {
+      // Deliveries are install-wide. Until they are kept per account, only
+      // a key that acts for the organization may read them; to any other
+      // key they are as absent as a route that does not exist.
+      if (!apiKey.actsForOrganization) {
+        return apiError(404, "not_found", "Not found.");
+      }
+
       const url = new URL(request.url);
       const query = querySchema.safeParse({
         cursor: url.searchParams.get("cursor") ?? undefined,

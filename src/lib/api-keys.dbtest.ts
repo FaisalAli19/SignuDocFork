@@ -513,3 +513,35 @@ test("removing an administrator takes the key rows before the audit lock, as rev
 
   await roleChange;
 });
+
+test("only a key an administrator made acts for the organization", async () => {
+  const admin = await createUser();
+  const member = await createUser("user");
+  const { key: adminKey } = await createApiKey(
+    admin,
+    { expiresInDays: null, name: "Org app", scope: "read" },
+    database,
+  );
+  const { key: memberKey } = await createApiKey(
+    member,
+    { expiresInDays: null, name: "Account app", scope: "read" },
+    database,
+  );
+
+  assert.equal(
+    (await authenticateApiKey(adminKey, database))?.apiKey.actsForOrganization,
+    true,
+  );
+  assert.equal(
+    (await authenticateApiKey(memberKey, database))?.apiKey.actsForOrganization,
+    false,
+  );
+
+  // Made as an ordinary account, the key stays the account's own even
+  // after its owner becomes an administrator.
+  await setPersonRole(admin.userId, member.userId, "admin", database);
+  assert.equal(
+    (await authenticateApiKey(memberKey, database))?.apiKey.actsForOrganization,
+    false,
+  );
+});
