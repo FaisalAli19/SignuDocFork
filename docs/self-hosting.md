@@ -204,7 +204,7 @@ Authorization: Bearer <OPERATOR_API_SECRET>
 
 The answer (201) is `{ accountId, created, apiKey, webhookEndpointId, webhookSecret }`. The account is verified and never an administrator, whatever the sign-up setting, so sign-up can stay closed. A new account's owner is emailed a link to choose their password, which works for 7 days. The key, named "Operator", acts as that account alone; the endpoint, described "Operator", gets every event for that account's envelopes. `displayName` and `brandColor` are optional and set the account's own branding; a logo is uploaded by the account in Settings. `webhookUrl` must be `https`.
 
-Calling again with the same email returns the same account (`created: false`) with a new key and endpoint, and the operator's earlier key and endpoint stop working. `POST /api/operator/accounts/{accountId}/rotate`, with an optional `{ "webhookUrl" }`, does the same for an account by its id. An email that belongs to an administrator is refused (409).
+Calling again with the same email returns the same account (`created: false`) with a new key and endpoint, and the operator's earlier key and endpoint stop working. `POST /api/operator/accounts/{accountId}/rotate`, with an optional `{ "webhookUrl" }`, does the same for an account by its id. The operator only ever gets credentials for accounts it made itself: an email that already has an account made any other way (by signing up, or by an administrator) is refused (409), and rotate answers 404 for such an account.
 
 Without the secret the endpoint answers 404. A wrong secret gets 401, and calls from one address are limited to 60 every 10 minutes. Each call is in the site audit trail. Keys and endpoints the account makes for itself are left alone.
 

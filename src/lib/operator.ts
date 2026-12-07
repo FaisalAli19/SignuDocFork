@@ -16,7 +16,12 @@ import {
   revokeApiKeyForAccount,
 } from "./api-keys.ts";
 import { normalizeBrandColor } from "./brand-color.ts";
-import { getDb, queryOne, type DbPool } from "./db/connection.ts";
+import {
+  getDb,
+  queryOne,
+  withTransaction,
+  type DbPool,
+} from "./db/connection.ts";
 import { emailSchema, nameSchema } from "./schemas/common.ts";
 import { createEmailService, type EmailService } from "./services/email.ts";
 import { withUserEmailLegalFooter } from "./services/email-legal-footer.ts";
@@ -43,7 +48,9 @@ import { WebhookUrlError, parseWebhookUrl } from "./webhooks/safe-post.ts";
 // gets its events. The person is emailed a link to set their own password.
 // Calling again for the same email address gives the same account new
 // credentials, as does the rotate call; the operator's earlier key and
-// endpoint stop working.
+// endpoint stop working. Only accounts the operator made itself
+// (operator_accounts) are ever given credentials: an address that already
+// has an account someone else made is refused.
 //
 // The operator's key and endpoint are the ones named "Operator". Anything
 // the account makes for itself is left alone.
@@ -188,54 +195,79 @@ export function parseProvisionInput(
 
 type AccountRow = { email: string; id: string; name: string; role: string };
 
-async function findAccountByEmail(
-  email: string,
-  database: DbPool,
-): Promise<AccountRow | null> {
-  return queryOne<AccountRow>(
-    database,
-    `select id, name, email, role from public."user" where lower(email) = $1`,
-    [email],
-  );
-}
-
 /**
  * The account for this address, made when there is none: verified, since
- * the operator vouches for the address, and never an administrator.
+ * the operator vouches for the address, and never an administrator. An
+ * account the operator did not make is never handed to it.
  */
 async function findOrCreateAccount(
   input: ProvisionInput,
   database: DbPool,
 ): Promise<{ account: AccountRow; created: boolean }> {
-  const existing = await findAccountByEmail(input.email, database);
+  return withTransaction(async (tx) => {
+    const existing = await queryOne<AccountRow & { operatorMade: boolean }>(
+      tx,
+      `
+        select u.id, u.name, u.email, u.role,
+          (o.user_id is not null) as "operatorMade"
+        from public."user" u
+        left join public.operator_accounts o on o.user_id = u.id
+        where lower(u.email) = $1
+        for update of u
+      `,
+      [input.email],
+    );
 
-  if (existing) {
-    return { account: existing, created: false };
-  }
+    if (existing) {
+      if (existing.role === "admin") {
+        throw new OperatorError(
+          "This email address belongs to an administrator of this site.",
+          409,
+        );
+      }
 
-  const inserted = await queryOne<AccountRow>(
-    database,
-    `
-      insert into public."user" (id, name, email, role, "emailVerified")
-      values ($1, $2, $3, 'user', true)
-      on conflict (email) do nothing
-      returning id, name, email, role
-    `,
-    [randomUUID(), input.name, input.email],
-  );
+      if (!existing.operatorMade) {
+        throw new OperatorError(
+          "This email address already has an account that was not made through this endpoint.",
+          409,
+        );
+      }
 
-  if (inserted) {
-    return { account: inserted, created: true };
-  }
+      return {
+        account: {
+          email: existing.email,
+          id: existing.id,
+          name: existing.name,
+          role: existing.role,
+        },
+        created: false,
+      };
+    }
 
-  // Made by a call that arrived at the same moment.
-  const raced = await findAccountByEmail(input.email, database);
+    const account = await queryOne<AccountRow>(
+      tx,
+      `
+        insert into public."user" (id, name, email, role, "emailVerified")
+        values ($1, $2, $3, 'user', true)
+        returning id, name, email, role
+      `,
+      [randomUUID(), input.name, input.email],
+    );
 
-  if (!raced) {
-    throw new OperatorError("The account could not be made.", 500);
-  }
+    await tx.query(
+      `insert into public.operator_accounts (user_id, created_at) values ($1, $2)`,
+      [account!.id, Math.floor(Date.now() / 1000)],
+    );
 
-  return { account: raced, created: false };
+    return { account: account!, created: true };
+  }, database).catch(async (error: unknown) => {
+    // Made by a call that arrived at the same moment: ask again.
+    if ((error as { code?: string }).code === "23505") {
+      return findOrCreateAccount(input, database);
+    }
+
+    throw error;
+  });
 }
 
 /**
@@ -381,21 +413,6 @@ export async function provisionAccount(
   const input = parseProvisionInput(body, env);
   const { account, created } = await findOrCreateAccount(input, database);
 
-  if (account.role === "admin") {
-    throw new OperatorError(
-      "This email address belongs to an administrator of this site.",
-      409,
-    );
-  }
-
-  if (!created) {
-    // The operator vouches for the address.
-    await database.query(
-      `update public."user" set "emailVerified" = true where id = $1 and not "emailVerified"`,
-      [account.id],
-    );
-  }
-
   if (input.displayName !== null || input.brandColor !== null) {
     try {
       await saveAccountBranding(
@@ -465,9 +482,15 @@ export async function rotateAccountCredentials(
   }: OperatorOptions = {},
 ): Promise<OperatorCredentials> {
   const input = body === undefined || body === null ? {} : asObject(body);
+  // Only an account the operator made: any other is not its to see.
   const account = await queryOne<AccountRow>(
     database,
-    `select id, name, email, role from public."user" where id = $1`,
+    `
+      select u.id, u.name, u.email, u.role
+      from public."user" u
+      join public.operator_accounts o on o.user_id = u.id
+      where u.id = $1
+    `,
     [accountId],
   );
 

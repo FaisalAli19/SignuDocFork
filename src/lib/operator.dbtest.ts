@@ -525,3 +525,46 @@ test("audit trail records operator.account_provisioned / operator.credentials_ro
     ["operator_account_provisioned", "operator_credentials_rotated"],
   );
 });
+
+test("an account the operator did not make is refused (409) and cannot be rotated (404)", async () => {
+  const email = newEmail();
+  const userId = randomUUID();
+
+  // Someone who signed up, or was made by an administrator.
+  await db().query(
+    `
+      insert into public."user" (id, name, email, role, "emailVerified")
+      values ($1, 'Own account', $2, 'user', false)
+    `,
+    [userId, email],
+  );
+
+  const response = await provision({
+    email,
+    name: "Pat",
+    webhookUrl: "https://hooks.example.test/x",
+  });
+
+  assert.equal(response.status, 409);
+  assert.equal(
+    (
+      await rotate(userId, {
+        webhookUrl: "https://hooks.example.test/x",
+      })
+    ).status,
+    404,
+  );
+
+  const keys = await db().query(
+    "select 1 from public.api_keys where user_id = $1",
+    [userId],
+  );
+  const user = await db().query<{ emailVerified: boolean }>(
+    `select "emailVerified" from public."user" where id = $1`,
+    [userId],
+  );
+
+  assert.equal(keys.rowCount, 0);
+  assert.equal((await endpointsOf(userId)).length, 0);
+  assert.equal(user.rows[0].emailVerified, false);
+});
