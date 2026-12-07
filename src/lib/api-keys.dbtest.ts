@@ -9,9 +9,11 @@ import {
   authenticateApiKey,
   createApiKey,
   listApiKeys,
+  listApiKeysForAccount,
   LISTED_REVOKED_API_KEYS,
   MAX_API_KEYS_PER_USER,
   revokeApiKey,
+  revokeApiKeyForAccount,
 } from "./api-keys.ts";
 import { openTestDatabase, waitUntilBlockedBy } from "./db/test-database.ts";
 import { setPersonRole } from "./people.ts";
@@ -230,7 +232,7 @@ test("a key stops working while its owner's account is being closed", async () =
   assert.equal(listed?.revokedAt, null);
 });
 
-test("only an administrator can create or revoke keys", async () => {
+test("only an administrator can revoke someone else's key", async () => {
   const member = await createUser("user");
   const admin = await createUser();
   const { summary } = await createApiKey(
@@ -240,16 +242,135 @@ test("only an administrator can create or revoke keys", async () => {
   );
 
   await assert.rejects(
+    revokeApiKey(member, summary.id, database),
+    (error: unknown) =>
+      error instanceof ApiKeyError && error.statusCode === 403,
+  );
+});
+
+test("non-admin verified account can create a key and it acts as that account", async () => {
+  const member = await createUser("user");
+  const { key, summary } = await createApiKey(
+    member,
+    { expiresInDays: null, name: "Account app", scope: "write" },
+    database,
+  );
+  const principal = await authenticateApiKey(key, database);
+
+  assert.equal(principal?.user.id, member.userId);
+  assert.equal(principal?.user.email, member.email);
+
+  const row = await database.query<{ created_as_admin: boolean }>(
+    `select created_as_admin from api_keys where id = $1`,
+    [summary.id],
+  );
+
+  assert.equal(row.rows[0]?.created_as_admin, false);
+
+  const created = await database.query<{ owner: string | null }>(
+    `
+      select target_user_id as owner from system_audit_events
+      where event = 'api_key_created' and metadata->>'apiKeyId' = $1
+    `,
+    [summary.id],
+  );
+
+  assert.equal(created.rows[0]?.owner, member.userId);
+});
+
+test("account cannot list or revoke another account's key (revoke returns false)", async () => {
+  const alpha = await createUser("user");
+  const beta = await createUser("user");
+  const { key, summary } = await createApiKey(
+    alpha,
+    { expiresInDays: null, name: "Alpha app", scope: "write" },
+    database,
+  );
+  const { summary: betaKey } = await createApiKey(
+    beta,
+    { expiresInDays: null, name: "Beta app", scope: "read" },
+    database,
+  );
+
+  assert.deepEqual(
+    (await listApiKeysForAccount(alpha.userId, database)).map((row) => row.id),
+    [summary.id],
+  );
+  assert.deepEqual(
+    (await listApiKeysForAccount(beta.userId, database)).map((row) => row.id),
+    [betaKey.id],
+  );
+
+  assert.equal(await revokeApiKeyForAccount(beta, summary.id, database), false);
+  assert.notEqual(await authenticateApiKey(key, database), null);
+
+  assert.equal(await revokeApiKeyForAccount(alpha, summary.id, database), true);
+  assert.equal(await authenticateApiKey(key, database), null);
+  assert.equal(await revokeApiKeyForAccount(alpha, summary.id, database), true);
+  assert.equal(
+    await revokeApiKeyForAccount(alpha, randomUUID(), database),
+    false,
+  );
+  assert.deepEqual(await systemEventsFor(summary.id), [
+    { event: "api_key_created", reason: null },
+    { event: "api_key_revoked", reason: "revoked" },
+  ]);
+});
+
+test("admin-made key stops when the admin loses the role; account-made key does not depend on role", async () => {
+  const stays = await createUser();
+  const promoted = await createUser("user");
+  const { key: accountKey } = await createApiKey(
+    promoted,
+    { expiresInDays: null, name: "Made as account", scope: "write" },
+    database,
+  );
+
+  await setPersonRole(stays.userId, promoted.userId, "admin", database);
+
+  const { key: adminKey } = await createApiKey(
+    promoted,
+    { expiresInDays: null, name: "Made as admin", scope: "write" },
+    database,
+  );
+
+  await setPersonRole(stays.userId, promoted.userId, "user", database);
+
+  assert.equal(await authenticateApiKey(adminKey, database), null);
+  assert.equal(
+    (await authenticateApiKey(accountKey, database))?.user.id,
+    promoted.userId,
+  );
+});
+
+test("an admin-made key whose owner lost the role outside the app stops too", async () => {
+  const admin = await createUser();
+  const { key } = await createApiKey(
+    admin,
+    { expiresInDays: null, name: "Admin app", scope: "write" },
+    database,
+  );
+
+  await database.query(`update "user" set role = 'user' where id = $1`, [
+    admin.userId,
+  ]);
+
+  assert.equal(await authenticateApiKey(key, database), null);
+});
+
+test("unverified account cannot create a key", async () => {
+  const member = await createUser("user");
+
+  await database.query(
+    `update "user" set "emailVerified" = false where id = $1`,
+    [member.userId],
+  );
+  await assert.rejects(
     createApiKey(
       member,
       { expiresInDays: null, name: "Mine", scope: "write" },
       database,
     ),
-    (error: unknown) =>
-      error instanceof ApiKeyError && error.statusCode === 403,
-  );
-  await assert.rejects(
-    revokeApiKey(member, summary.id, database),
     (error: unknown) =>
       error instanceof ApiKeyError && error.statusCode === 403,
   );

@@ -42,7 +42,17 @@ function keyState(key: ApiKeySummary, now: number) {
   return { label: "Active", revocable: true, tone: "pill-success" };
 }
 
-export function ApiKeysPanel() {
+type ApiKeysPanelProps = {
+  /**
+   * "admin" (the default) manages every key on the install; "account" only
+   * the signed-in account's own keys.
+   */
+  owner?: "account" | "admin";
+};
+
+export function ApiKeysPanel({ owner = "admin" }: ApiKeysPanelProps = {}) {
+  const endpoint =
+    owner === "account" ? "/api/account/api-keys" : "/api/admin/api-keys";
   const [keys, setKeys] = useState<ApiKeySummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Why the list did not load, kept apart from the errors of a change so
@@ -67,7 +77,7 @@ export function ApiKeysPanel() {
 
     void (async () => {
       try {
-        const response = await fetch("/api/admin/api-keys", {
+        const response = await fetch(endpoint, {
           cache: "no-store",
         });
         const payload = (await response.json().catch(() => null)) as {
@@ -97,7 +107,7 @@ export function ApiKeysPanel() {
     return () => {
       cancelled = true;
     };
-  }, [revision]);
+  }, [endpoint, revision]);
 
   async function createKey() {
     // A key on screen stays until Done, so its one-time secret is never lost
@@ -111,7 +121,7 @@ export function ApiKeysPanel() {
     setCopied(false);
 
     try {
-      const response = await fetch("/api/admin/api-keys", {
+      const response = await fetch(endpoint, {
         body: JSON.stringify({
           expiresInDays: expiry === "never" ? null : Number(expiry),
           name,
@@ -151,7 +161,7 @@ export function ApiKeysPanel() {
 
     try {
       const response = await fetch(
-        `/api/admin/api-keys/${encodeURIComponent(key.id)}`,
+        `${endpoint}/${encodeURIComponent(key.id)}`,
         { method: "DELETE" },
       );
       const payload = (await response.json().catch(() => null)) as {
@@ -218,10 +228,13 @@ export function ApiKeysPanel() {
           >
             SignuDoc API
           </a>
-          . A key acts as the administrator who made it: what it sends shows in
-          their documents. Keys skip two-step sign-in, so keep them in the
-          app&apos;s secret settings, never in a browser, and revoke one as soon
-          as it may have leaked.
+          .{" "}
+          {owner === "account"
+            ? "A key acts as your account: it sees only your documents and templates, and what it sends shows in your documents."
+            : "A key acts as the administrator who made it: what it sends shows in their documents."}{" "}
+          Keys skip two-step sign-in, so keep them in the app&apos;s secret
+          settings, never in a browser, and revoke one as soon as it may have
+          leaked.
         </p>
       </div>
 

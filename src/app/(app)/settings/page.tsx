@@ -1,3 +1,4 @@
+import { ApiKeysPanel } from "@/components/settings/api-keys-panel";
 import { OrganizationSettings } from "@/components/settings/organization-settings";
 import { SettingsShell } from "@/components/settings/settings-shell";
 import { UpdatesPanel } from "@/components/settings/updates-panel";
@@ -48,6 +49,11 @@ export default async function SettingsPage() {
             resolveSettings(await readStoredSettings()),
           )}
         />
+      ) : null}
+      {session && !isAdmin && !settings.hosted ? (
+        // Administrators manage every key, their own included, in the
+        // organization settings above.
+        <ApiKeysPanel owner="account" />
       ) : null}
       {isAdmin ? <UpdatesPanel initialStatus={getUpdateStatus(null)} /> : null}
     </div>

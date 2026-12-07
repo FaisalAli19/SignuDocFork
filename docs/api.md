@@ -12,7 +12,9 @@ error codes are only ever added, never changed or removed.
 
 ## Keys
 
-An administrator makes a key under **Settings, Organization, API keys**:
+Any account with a verified email makes a key under **Settings, API
+keys** (administrators: **Settings, Organization, API keys**, which lists
+every key on the install):
 
 1. Give it a name that says which app uses it, such as "Billing app".
 2. Choose **Read and write** (create, send and void envelopes, and read
@@ -37,14 +39,16 @@ curl https://sign.example.com/api/v1/me \
 
 What to know about keys:
 
-- **A key acts as the administrator who made it.** Envelopes it creates are
-  theirs and show in their documents, sent in their name. An app that should
-  send in its own name gets its own administrator account (for example
-  "Billing app", with a shared mailbox) and its key from there.
-- **A key stops working** the moment it is revoked, when it expires, when
-  its administrator stops being an administrator, or when their account is
-  being closed. A key that stopped because its administrator lost the role
-  stays revoked if they get it back; make a new one.
+- **A key acts as the account that made it.** Envelopes it creates are
+  theirs and show in their documents, sent in their name, and it sees only
+  that account's envelopes and templates. An app that should send in its
+  own name gets its own account (for example "Billing app", with a shared
+  mailbox) and its key from there.
+- **A key stops working** the moment it is revoked, when it expires, or when
+  its account is being closed. A key an administrator made also stops when
+  they stop being an administrator, and stays revoked if they get the role
+  back; make a new one. A key an ordinary account made does not depend on
+  its role.
 - **Single sign-on does not reach keys.** On an install where people sign
   in only through single sign-on (`PASSWORD_SIGN_IN=off`), removing someone
   at your identity provider stops them signing in, but they are still an
@@ -59,7 +63,7 @@ What to know about keys:
   leaked. The `sdk_` prefix makes a leaked key easy to search for. Secret
   scanners do not know it out of the box, but one that takes custom
   patterns can be given `sdk_[A-Za-z0-9_-]{43}`.
-- Each administrator can have up to 25 keys that have not been revoked or
+- Each account can have up to 25 keys that have not been revoked or
   expired.
 - Making and revoking keys is recorded in the site audit trail (Settings,
   Organization, Sign-in security), and each key shows when it was last used.
