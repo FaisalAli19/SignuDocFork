@@ -185,7 +185,9 @@ Another app can create and send envelopes through the [SignuDoc API](api.md). An
 
 ### Webhooks
 
-An administrator can add webhook endpoints under Settings, Organization, Webhooks, so another app hears when an envelope is sent, viewed, signed, completed, declined, voided or expires. Deliveries are signed, retried for about two and a half days, and listed in a delivery log. Adding, changing and removing endpoints is in the site audit trail. Retries that are due are sent by the next request that changes an envelope, the next API call, or a daily cron job on `/api/internal/webhooks`, which takes the same `CRON_SECRET` as the daily cleanup. See [Webhooks](api.md#webhooks).
+An administrator can add webhook endpoints under Settings, Organization, Webhooks, so another app hears when an envelope is sent, viewed, signed, completed, declined, voided or expires. Deliveries are signed, retried for about two and a half days, and listed in a delivery log. Adding, changing and removing endpoints is in the site audit trail. Retries that are due are sent by the next request that changes an envelope, the next API call, or a cron job on `/api/internal/webhooks` every five minutes, which takes the same `CRON_SECRET` as the daily cleanup. See [Webhooks](api.md#webhooks).
+
+That five-minute schedule in `vercel.json` needs Vercel Pro: Hobby runs a cron job at most once a day and refuses to deploy a project that asks for more. On Hobby, change its `schedule` back to a daily one, such as `30 9 * * *`; deliveries then still go out with the next change or API call. Away from Vercel, see [Running on Coolify](coolify.md) for the schedules.
 
 ### Operator provisioning
 
@@ -383,6 +385,8 @@ It is opt-in for now because it has not yet been proven against a live Vercel de
 `HOSTED_MODE=1` runs SignuDoc as a public service under its own name: the landing page at `/`, the built-in terms, privacy, contact and accessibility pages, and sign-up open to anyone. Leave it unset for an install that belongs to one organization.
 
 ## Self-hosting somewhere else
+
+For Coolify (or any Docker host with a scheduler), see [Running on Coolify](coolify.md).
 
 SignuDoc is a regular Next.js app and runs anywhere Node.js 24 and Postgres do:
 
