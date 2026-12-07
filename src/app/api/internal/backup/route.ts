@@ -1,20 +1,24 @@
 import { NextResponse } from "next/server";
 
 import {
+  type BackupSettings,
+  type BackupStore,
   createVercelBlobStore,
   isBackupStoreTheAppStore,
   readBackupSettings,
+  resolveBackupSource,
   runBackup,
 } from "@/lib/backup";
+import { createS3BackupStore } from "@/lib/backup-s3";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { identifyRetentionCaller } from "@/lib/retention-job";
 import { logRouteError, logSecurityEvent } from "@/lib/security/logging";
 import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
-import { resolveStorageDriver } from "@/lib/services/storage/driver";
+import { readEnv } from "@/lib/utils/env";
 
-// The daily backup to a second Blob store (src/lib/backup.ts), called by
-// Vercel's cron job (vercel.json). It does nothing until
-// BACKUP_BLOB_READ_WRITE_TOKEN is set.
+// The daily backup to a second Blob store or S3 bucket (src/lib/backup.ts),
+// called by Vercel's cron job (vercel.json). It does nothing until
+// BACKUP_BLOB_READ_WRITE_TOKEN or BACKUP_S3_BUCKET is set.
 //
 // Callers are trusted the same way as the daily cleanup's: with CRON_SECRET
 // set, only Vercel's own call gets in. Without it, anyone may call, and a
@@ -27,6 +31,18 @@ const ANONYMOUS_RUN_INTERVAL_MS = 20 * 60 * 60 * 1000;
 /** Leaves time to write the summary before the function is stopped. */
 const COPY_BUDGET_MS = 240_000;
 
+function openSource(source: "blob" | "s3"): BackupStore {
+  return source === "s3"
+    ? createS3BackupStore(readEnv(process.env, "S3_BUCKET") ?? "")
+    : createVercelBlobStore();
+}
+
+function openTarget(settings: BackupSettings): BackupStore {
+  return settings.store === "s3"
+    ? createS3BackupStore(settings.bucket)
+    : createVercelBlobStore(settings.token);
+}
+
 async function handle(request: Request) {
   const startedAt = Date.now();
   const caller = identifyRetentionCaller(request.headers.get("authorization"));
@@ -36,8 +52,9 @@ async function handle(request: Request) {
   }
 
   const settings = readBackupSettings();
+  const source = resolveBackupSource();
 
-  if (!settings || resolveStorageDriver() !== "blob") {
+  if (!settings || !source) {
     return caller === "authorized"
       ? NextResponse.json({ status: "not_configured" })
       : new NextResponse(null, { status: 204 });
@@ -47,7 +64,9 @@ async function handle(request: Request) {
     logSecurityEvent("error", {
       category: "backup_misconfigured",
       message:
-        "BACKUP_BLOB_READ_WRITE_TOKEN is for the app's own Blob store. Make a second store for backups and use its token.",
+        settings.store === "s3"
+          ? "BACKUP_S3_BUCKET is the app's own bucket. Make a second bucket for backups."
+          : "BACKUP_BLOB_READ_WRITE_TOKEN is for the app's own Blob store. Make a second store for backups and use its token.",
       path: getRequestPathname(request),
     });
 
@@ -73,8 +92,8 @@ async function handle(request: Request) {
     const summary = await runBackup({
       deadline: startedAt + COPY_BUDGET_MS,
       keepDays: settings.keepDays,
-      source: createVercelBlobStore(),
-      target: createVercelBlobStore(settings.token),
+      source: openSource(source),
+      target: openTarget(settings),
     });
     const failed = summary.fileFailures.length > 0;
 

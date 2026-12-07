@@ -5,6 +5,7 @@ import { createGunzip, createGzip } from "node:zlib";
 import { del, get, list, put } from "@vercel/blob";
 
 import { type DbPool, getDb } from "./db/connection.ts";
+import { resolveStorageDriver } from "./services/storage/driver.ts";
 import { readEnv, type EnvSource } from "./utils/env.ts";
 
 // A daily copy of the install to a second Vercel Blob store, kept by the
@@ -13,7 +14,9 @@ import { readEnv, type EnvSource } from "./utils/env.ts";
 // end of the records.
 //
 // It is off unless BACKUP_BLOB_READ_WRITE_TOKEN is set: a read-write token
-// for that second store, which must be a private store. Each run
+// for that second store, which must be a private store. Or, on S3-compatible
+// storage, BACKUP_S3_BUCKET: a second private bucket reached with the app's
+// S3 credentials (backup-s3.ts). Each run
 //
 // - writes the whole database, read in one consistent snapshot, as one
 //   gzipped NDJSON file under database/, and keeps BACKUP_KEEP_DAYS days of
@@ -111,27 +114,51 @@ export function createVercelBlobStore(token?: string): BackupStore {
   };
 }
 
-export type BackupSettings = { keepDays: number; token: string };
+export type BackupSettings =
+  | { keepDays: number; store?: undefined; token: string }
+  | { bucket: string; keepDays: number; store: "s3" };
 
-/** The backup settings, or null when backups are not set up. */
+/**
+ * The backup settings, or null when backups are not set up. A bucket in
+ * BACKUP_S3_BUCKET wins over a Blob token.
+ */
 export function readBackupSettings(
   env: EnvSource = process.env,
 ): BackupSettings | null {
+  const bucket = readEnv(env, "BACKUP_S3_BUCKET");
   const token = readEnv(env, "BACKUP_BLOB_READ_WRITE_TOKEN");
 
-  if (!token) {
+  if (!bucket && !token) {
     return null;
   }
 
-  const keepDays = Number.parseInt(readEnv(env, "BACKUP_KEEP_DAYS") ?? "", 10);
+  const parsedKeepDays = Number.parseInt(
+    readEnv(env, "BACKUP_KEEP_DAYS") ?? "",
+    10,
+  );
+  const keepDays =
+    Number.isFinite(parsedKeepDays) &&
+    parsedKeepDays >= 1 &&
+    parsedKeepDays <= 3650
+      ? parsedKeepDays
+      : DEFAULT_KEEP_DAYS;
 
-  return {
-    keepDays:
-      Number.isFinite(keepDays) && keepDays >= 1 && keepDays <= 3650
-        ? keepDays
-        : DEFAULT_KEEP_DAYS,
-    token,
-  };
+  return bucket
+    ? { bucket, keepDays, store: "s3" }
+    : { keepDays, token: token! };
+}
+
+/**
+ * Where the files to back up are: the app's own store, when it is one a
+ * backup can read (Vercel Blob or an S3 bucket). Null for files on this
+ * machine's disk, which the deployer backs up with the machine.
+ */
+export function resolveBackupSource(
+  env: EnvSource = process.env,
+): "blob" | "s3" | null {
+  const driver = resolveStorageDriver(env);
+
+  return driver === "local" ? null : driver;
 }
 
 /** The store id inside a Blob read-write token, when it has one. */
@@ -140,13 +167,17 @@ function storeIdFromToken(token: string | undefined): string | null {
 }
 
 /**
- * True when the backup token is for the app's own store. A backup there
- * would not survive what it is for, and would copy itself every night.
+ * True when the backup token or bucket is the app's own store. A backup
+ * there would not survive what it is for, and would copy itself every night.
  */
 export function isBackupStoreTheAppStore(
   settings: BackupSettings,
   env: EnvSource = process.env,
 ): boolean {
+  if (settings.store === "s3") {
+    return settings.bucket === readEnv(env, "S3_BUCKET");
+  }
+
   const backupStore = storeIdFromToken(settings.token)?.toLowerCase();
   const appStores = [
     storeIdFromToken(readEnv(env, "BLOB_READ_WRITE_TOKEN")),
