@@ -1044,6 +1044,9 @@ function isFieldSubmissionComplete(
       // One button is never the whole answer: the group is judged together,
       // once every button's value is known.
       return true;
+    case "prefilled":
+      // Filled in by the sender before it was sent.
+      return true;
     default:
       return false;
   }
@@ -2141,8 +2144,24 @@ export async function getSigningPayloadForToken(
     context.signers.map((signer) => [signer.id, signer] as const),
   );
 
+  // A prefilled field is on the page for everyone and is no one's task.
+  const prefilledFields = context.fields
+    .filter((field) => field.type === "prefilled" && field.value)
+    .map((field) => ({
+      height: field.height,
+      id: field.id,
+      page: field.page,
+      value: field.value!,
+      width: field.width,
+      x: field.x,
+      y: field.y,
+    }));
+
   const currentSignerFields = context.fields
-    .filter((field) => field.signerId === context.signer.id)
+    .filter(
+      (field) =>
+        field.signerId === context.signer.id && field.type !== "prefilled",
+    )
     .map((field) => ({
       dateFormat: field.dateFormat,
       groupId: field.groupId,
@@ -2201,6 +2220,7 @@ export async function getSigningPayloadForToken(
     fieldFitUrl: getSigningFieldFitUrl(token),
     consentedAt: checkState.consentedAt,
     currentSignerFields,
+    prefilledFields,
     disclosure: {
       atFinish: disclosure.atFinish,
       sections: disclosure.sections,
@@ -2488,7 +2508,10 @@ function buildSignerSubmission(
     (
       field,
     ): field is ReturnType<typeof fieldRecordSchema.parse> & { id: string } =>
-      field.signerId === currentSignerId && typeof field.id === "string",
+      field.signerId === currentSignerId &&
+      typeof field.id === "string" &&
+      // The sender gave its value; nothing the signer sends changes it.
+      field.type !== "prefilled",
   );
 
   // An approver has no fields: saving fields and sending both refuse one

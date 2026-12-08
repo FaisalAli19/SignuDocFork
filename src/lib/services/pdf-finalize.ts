@@ -595,6 +595,11 @@ export async function findTypedValueTooLongForField(
 }
 
 export function shouldStampField(field: FieldRecord): boolean {
+  // The sender's value, there from the start rather than submitted.
+  if (field.type === "prefilled") {
+    return Boolean(field.value?.trim());
+  }
+
   if (field.type === "checkbox" || field.type === "radio") {
     return typeof field.checked === "boolean";
   }
@@ -839,7 +844,8 @@ async function drawFieldValue(
     case "name":
     case "text":
     case "number":
-    case "dropdown": {
+    case "dropdown":
+    case "prefilled": {
       const textValue = field.value?.trim();
 
       if (!textValue) {

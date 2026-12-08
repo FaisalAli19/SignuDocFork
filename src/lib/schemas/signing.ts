@@ -90,6 +90,23 @@ export const signingPayloadSchema = z.object({
    * Set for a Part 11 envelope: the signer gives their email address and
    * password again to sign, and confirms what the signature means.
    */
+  /**
+   * The values the sender filled in, on every signer's page: shown as they
+   * are, never answered.
+   */
+  prefilledFields: z
+    .array(
+      z.object({
+        height: z.number(),
+        id: idSchema,
+        page: z.number().int().positive(),
+        value: z.string(),
+        width: z.number(),
+        x: z.number(),
+        y: z.number(),
+      }),
+    )
+    .default([]),
   part11: z
     .object({
       meaning: z.enum(signatureMeanings),
