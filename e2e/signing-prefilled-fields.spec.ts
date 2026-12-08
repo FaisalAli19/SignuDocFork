@@ -8,6 +8,7 @@ import { writeSamplePdf } from "./support/sample-pdf";
 // administrator.
 
 const SIGNER_EMAIL = "pia.prefilled@example.com";
+const AUTHOR_NAME = "Ada Author";
 const BOOK_TITLE = "The Long Road";
 
 test("the sender fills a field in, and the signer sees it but cannot change it", async ({
@@ -61,6 +62,32 @@ test("the sender fills a field in, and the signer sees it but cannot change it",
       }),
     ).toBeVisible();
     await expect(page.getByRole("status")).toHaveText("Saved");
+
+    // A second Sender fills field: saving it must not wipe the first one's
+    // value, and each field's settings show its own value.
+    await place("Sender fills", 0.15, 0.4);
+    await settings.getByRole("textbox", { name: "Key" }).fill("author_name");
+    await settings.getByRole("textbox", { name: "Value" }).fill(AUTHOR_NAME);
+    await expect(page.getByRole("status")).toHaveText("Saved");
+    await expect(
+      page.getByRole("button", {
+        exact: true,
+        name: `Pia Prefilled · ${BOOK_TITLE}`,
+      }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", {
+        exact: true,
+        name: `Pia Prefilled · ${BOOK_TITLE}`,
+      })
+      .click();
+    await expect(settings.getByRole("textbox", { name: "Key" })).toHaveValue(
+      "book_title",
+    );
+    await expect(settings.getByRole("textbox", { name: "Value" })).toHaveValue(
+      BOOK_TITLE,
+    );
 
     await page.getByRole("button", { name: "Next →" }).click();
     await expect(page).toHaveURL(/\/review$/);

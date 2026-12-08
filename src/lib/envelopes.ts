@@ -4681,7 +4681,13 @@ export async function replaceDraftEnvelopeFields(
 
   return replaceFieldsResponseSchema.parse({
     envelopeId,
-    fields,
+    // A prefilled field keeps the sender's value as its value; the answer
+    // names it prefillValue, as it was sent, so the editor keeps it.
+    fields: fields.map((field) =>
+      field.type === "prefilled"
+        ? { ...field, prefillValue: field.value ?? undefined }
+        : field,
+    ),
     fieldsRevision,
     redirectPath: `/envelopes/${envelopeId}/review`,
     updatedAt,

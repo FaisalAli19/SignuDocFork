@@ -109,6 +109,32 @@ test("a draft's prefilled field round-trips key and value", async () => {
   assert.equal(field?.value, "The Long Road");
 });
 
+// The editor replaces its fields with the save's answer after every autosave,
+// so the answer must carry the value back, or the next save wipes it.
+test("saving a draft's fields answers with the prefilled value", async () => {
+  const { envelopeId, signerId, userId } = await draftWithOneSigner();
+
+  const result = await replaceDraftEnvelopeFields(
+    userId,
+    envelopeId,
+    {
+      fields: [
+        {
+          ...box,
+          prefillKey: "book_title",
+          prefillValue: "The Long Road",
+          signerId,
+          type: "prefilled",
+        },
+      ],
+    },
+    database,
+  );
+
+  assert.equal(result.fields[0]?.prefillKey, "book_title");
+  assert.equal(result.fields[0]?.prefillValue, "The Long Road");
+});
+
 test("envelope detail field counts exclude prefilled", async () => {
   const { envelopeId, signerId, userId } = await draftWithOneSigner("sent");
 
