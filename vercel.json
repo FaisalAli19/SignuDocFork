@@ -12,7 +12,7 @@
     },
     {
       "path": "/api/internal/webhooks",
-      "schedule": "*/5 * * * *"
+      "schedule": "30 9 * * *"
     }
   ]
 }
