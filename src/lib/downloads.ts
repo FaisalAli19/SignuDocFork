@@ -91,6 +91,7 @@ type FieldRow = {
   checked: boolean | null;
   createdAt: number;
   dateFormat: DateFormat | null;
+  prefillKey: string | null;
   envelopeId: string;
   groupId: string | null;
   height: number;
@@ -177,6 +178,7 @@ function mapFieldRow(row: FieldRow): FieldRecord {
     createdAt: row.createdAt,
     envelopeId: row.envelopeId,
     dateFormat: row.dateFormat ?? undefined,
+    prefillKey: row.prefillKey ?? undefined,
     groupId: row.groupId ?? undefined,
     height: row.height,
     id: row.id,
@@ -487,6 +489,7 @@ async function listFieldsForEnvelope(
         options,
         group_id AS "groupId",
         date_format AS "dateFormat",
+        prefill_key AS "prefillKey",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",
         updated_at AS "updatedAt"

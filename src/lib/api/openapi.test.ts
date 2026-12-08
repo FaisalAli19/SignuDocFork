@@ -132,7 +132,9 @@ test("the OpenAPI Field schema matches server validation for required by field t
         ? { options: ["Yes", "No"] }
         : type === "radio"
           ? { groupId: "choice" }
-          : {};
+          : type === "prefilled"
+            ? { prefillKey: "book_title" }
+            : {};
 
     for (const required of [undefined, true, false] as const) {
       const candidate =

@@ -300,6 +300,7 @@ type FieldRow = {
   checked: boolean | null;
   createdAt: number;
   dateFormat: DateFormat | null;
+  prefillKey: string | null;
   envelopeId: string;
   groupId: string | null;
   height: number;
@@ -327,6 +328,11 @@ type FieldRow = {
 function shouldCountFieldForSignerSummary(
   field: Pick<FieldRecord, "required" | "type">,
 ): boolean {
+  // The sender fills it in; it is never the signer's to do.
+  if (field.type === "prefilled") {
+    return false;
+  }
+
   if (field.type === "signature" || field.type === "initials") {
     return true;
   }
@@ -391,6 +397,7 @@ type ReviewFieldSummary =
   | "Name"
   | "Number"
   | "Radio group"
+  | "Sender fills"
   | "Signature"
   | "Text";
 
@@ -604,6 +611,7 @@ const FIELD_TYPE_SUMMARY_LABELS: Record<
   initials: "Initials",
   name: "Name",
   number: "Number",
+  prefilled: "Sender fills",
   radio: "Radio group",
   signature: "Signature",
   text: "Text",
@@ -616,6 +624,7 @@ const FIELD_TYPE_SORT_ORDER: Record<FieldRecord["type"], number> = {
   initials: 1,
   name: 3,
   number: 5,
+  prefilled: 9,
   radio: 8,
   signature: 0,
   text: 4,
@@ -1180,6 +1189,7 @@ function mapFieldRow(row: FieldRow): PersistedFieldRecord {
     label: row.label ?? undefined,
     options: row.options ?? undefined,
     page: row.page,
+    prefillKey: row.prefillKey ?? undefined,
     required: row.required,
     signerId: row.signerId,
     submittedAt: row.submittedAt,
@@ -1482,6 +1492,7 @@ async function listFieldsForEnvelopeIds(
         options,
         group_id AS "groupId",
         date_format AS "dateFormat",
+        prefill_key AS "prefillKey",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
@@ -4610,9 +4621,10 @@ export async function replaceDraftEnvelopeFields(
             updated_at,
             options,
             group_id,
-            date_format
+            date_format,
+            prefill_key
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $17, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $18
           )
         `,
         [
@@ -4634,6 +4646,8 @@ export async function replaceDraftEnvelopeFields(
             : null,
           field.groupId ?? null,
           field.type === "date" ? (field.dateFormat ?? null) : null,
+          field.type === "prefilled" ? (field.prefillValue ?? null) : null,
+          field.type === "prefilled" ? (field.prefillKey ?? null) : null,
         ],
       );
     }
