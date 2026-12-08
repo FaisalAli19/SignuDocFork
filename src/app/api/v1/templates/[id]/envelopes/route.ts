@@ -46,6 +46,8 @@ const bodySchema = z
       )
       .min(1),
     title: z.string(),
+    // The template's prefilled values, by key. Every key needs one.
+    values: z.record(z.string(), z.string()).optional(),
   })
   .superRefine(refuseNulCharacters);
 
@@ -101,6 +103,7 @@ export async function POST(request: Request, context: Context) {
           const draft = await createDraftFromTemplate(api.actor.userId, id, {
             signers: body.data.signers,
             title: body.data.title,
+            values: body.data.values ?? {},
           });
 
           try {

@@ -12,6 +12,7 @@ import {
   nameSchema,
   nonEmptyStringSchema,
 } from "./common.ts";
+import { MAX_PREFILL_VALUE_LENGTH, PREFILL_KEY_PATTERN } from "./field.ts";
 import { duplicateSignerEmailMessage, signerIdentityKey } from "./signer.ts";
 
 export const MAX_TEMPLATE_ROLE_NAME_LENGTH = 60;
@@ -115,6 +116,15 @@ export const useTemplateSchema = z.object({
       }
     }),
   title: envelopeTitleSchema,
+  // The values of the template's prefilled fields, by key. Given (the API
+  // always gives it), every key needs one; left out (the web form), the
+  // sender fills them in on the draft.
+  values: z
+    .record(
+      z.string().regex(PREFILL_KEY_PATTERN),
+      z.string().max(MAX_PREFILL_VALUE_LENGTH),
+    )
+    .optional(),
 });
 
 export type TemplateRole = z.infer<typeof templateRoleSchema>;

@@ -281,6 +281,12 @@ export function buildOpenApiDocument(
               type: "array",
             },
             page: { minimum: 1, type: "integer" },
+            prefillKey: {
+              description:
+                "Prefilled fields only, and required for them: 1 to 40 lowercase letters, digits or underscores.",
+              pattern: "^[a-z0-9_]{1,40}$",
+              type: "string",
+            },
             required: {
               default: true,
               description:
@@ -288,7 +294,17 @@ export function buildOpenApiDocument(
               type: "boolean",
             },
             signer: { description: "The signer's ref.", type: "string" },
-            type: { enum: [...fieldTypes], type: "string" },
+            type: {
+              description:
+                "prefilled: a value the sender gives (value), printed on the document; signers see it and cannot change it.",
+              enum: [...fieldTypes],
+              type: "string",
+            },
+            value: {
+              description: "Prefilled fields only: the value printed.",
+              maxLength: 500,
+              type: "string",
+            },
             width: { exclusiveMinimum: 0, maximum: 1, type: "number" },
             x: { maximum: 1, minimum: 0, type: "number" },
             y: { maximum: 1, minimum: 0, type: "number" },
@@ -368,13 +384,19 @@ export function buildOpenApiDocument(
             id: { type: "string" },
             name: { type: "string" },
             object: { const: "template", type: "string" },
+            prefilledKeys: {
+              description:
+                "The keys of its prefilled fields, each once, in page order. Give a value for each in values when starting an envelope from it.",
+              items: { type: "string" },
+              type: "array",
+            },
             roles: {
               description: "Its roles, in signing order.",
               items: { type: "string" },
               type: "array",
             },
           },
-          required: ["object", "id", "name", "roles"],
+          required: ["object", "id", "name", "roles", "prefilledKeys"],
           type: "object",
         },
         Upload: {
@@ -835,6 +857,12 @@ export function buildOpenApiDocument(
                       type: "array",
                     },
                     title: titleSchema,
+                    values: {
+                      additionalProperties: { maxLength: 500, type: "string" },
+                      description:
+                        "The value of each of the template's prefilledKeys, printed on the document and not changeable by signers. Every key needs a non-blank value; a missing or unknown key is refused with 400.",
+                      type: "object",
+                    },
                   },
                   required: ["title", "signers"],
                   type: "object",

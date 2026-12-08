@@ -105,6 +105,8 @@ export type TemplateListItem = {
   id: string;
   name: string;
   pageCountLabel: string;
+  /** The keys of its prefilled fields, each once, in page order. */
+  prefilledKeys: string[];
   /** In signing order. */
   roleNames: string[];
 };
@@ -168,6 +170,58 @@ function readRoleNames(roles: unknown): string[] {
   );
 }
 
+/** A template's prefilled keys, each once, in the order they are on the pages. */
+function readPrefilledKeys(fields: unknown): string[] {
+  const parsed = fieldPlacementListSchema.safeParse(fields);
+
+  if (!parsed.success) {
+    return [];
+  }
+
+  const keys = parsed.data
+    .filter((field) => field.type === "prefilled")
+    .sort(
+      (left, right) =>
+        left.page - right.page || left.y - right.y || left.x - right.x,
+    )
+    .flatMap((field) => (field.prefillKey ? [field.prefillKey] : []));
+
+  return [...new Set(keys)];
+}
+
+/**
+ * The value for each prefilled key, checked against the template's keys:
+ * every key needs a non-blank value and no other key is taken.
+ */
+function resolvePrefilledValues(
+  keys: readonly string[],
+  values: Readonly<Record<string, string>>,
+): Map<string, string> {
+  const known = new Set(keys);
+  const unknown = Object.keys(values).find((key) => !known.has(key));
+
+  if (unknown !== undefined) {
+    throw new TemplateError(
+      `Unknown value "${unknown}" for this template.`,
+      400,
+    );
+  }
+
+  const resolved = new Map<string, string>();
+
+  for (const key of keys) {
+    const value = values[key]?.trim() ?? "";
+
+    if (value.length === 0) {
+      throw new TemplateError(`Missing a value for "${key}".`, 400);
+    }
+
+    resolved.set(key, value);
+  }
+
+  return resolved;
+}
+
 function countFields(fields: unknown): number {
   if (!Array.isArray(fields)) {
     return 0;
@@ -187,7 +241,8 @@ function countFields(fields: unknown): number {
           ]
         : [],
     ),
-    () => true,
+    // The sender fills a prefilled field in; it is no signer's to answer.
+    (field) => field.type !== "prefilled",
   );
 }
 
@@ -224,6 +279,7 @@ export async function listTemplatesForUser(
     id: row.id,
     name: row.name,
     pageCountLabel: countLabel(row.pageCount, "page"),
+    prefilledKeys: readPrefilledKeys(row.fields),
     roleNames: readRoleNames(row.roles),
   }));
 }
@@ -514,6 +570,8 @@ export async function saveEnvelopeAsTemplate(
               label: field.label,
               options: field.options,
               page: field.page,
+              // The key, never the value: a template holds no one's data.
+              prefillKey: field.prefillKey,
               required: field.required,
               signerId: roleId,
               type: field.type,
@@ -647,6 +705,10 @@ export async function createDraftFromTemplate(
     );
   }
 
+  const prefilledValues = parsedInput.values
+    ? resolvePrefilledValues(readPrefilledKeys(fields.data), parsedInput.values)
+    : null;
+
   let sourcePdf: Uint8Array;
 
   try {
@@ -706,6 +768,9 @@ export async function createDraftFromTemplate(
       {
         fields: fields.data.map((field) => ({
           ...field,
+          ...(field.prefillKey && prefilledValues
+            ? { prefillValue: prefilledValues.get(field.prefillKey) }
+            : {}),
           signerId: signerIdByRoleId.get(field.signerId),
         })),
       },

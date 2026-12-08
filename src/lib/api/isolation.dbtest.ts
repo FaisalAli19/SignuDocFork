@@ -444,3 +444,45 @@ test("GET /webhook-deliveries with an account key lists only deliveries to its e
     ]);
   }
 });
+
+test("the API lists a template's prefilled keys and refuses to start it without their values", async () => {
+  const account = await createAccount("user");
+  const placed = { height: 0.05, page: 1, required: true, width: 0.3, x: 0.1 };
+
+  await db().query(`update templates set fields = $1::jsonb where id = $2`, [
+    JSON.stringify([
+      { ...placed, signerId: "r1", type: "signature", y: 0.6 },
+      {
+        ...placed,
+        prefillKey: "book_title",
+        signerId: "r1",
+        type: "prefilled",
+        y: 0.1,
+      },
+    ]),
+    account.templateId,
+  ]);
+
+  const listed = await routes.templates.GET(call(account.key, "/templates"));
+
+  assert.deepEqual(
+    ((await listed.json()) as { data: { prefilledKeys: string[] }[] }).data.map(
+      (template) => template.prefilledKeys,
+    ),
+    [["book_title"]],
+  );
+
+  const started = await routes.templateEnvelopes.POST(
+    call(account.key, `/templates/${account.templateId}/envelopes`, "POST", {
+      signers: [{ email: "x@example.test", name: "X" }],
+      title: "No values",
+    }),
+    params({ id: account.templateId }),
+  );
+
+  assert.equal(started.status, 400);
+  assert.match(
+    ((await started.json()) as { error: { message: string } }).error.message,
+    /Missing a value for "book_title"/,
+  );
+});

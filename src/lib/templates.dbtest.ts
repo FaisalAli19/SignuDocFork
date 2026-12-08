@@ -18,7 +18,9 @@ import {
   getReviewEnvelopeDataForUser,
   replaceDraftEnvelopeFields,
   replaceDraftEnvelopeSigners,
+  sendDraftEnvelope,
 } from "./envelopes.ts";
+import { BulkSendError, bulkSendFromTemplate } from "./bulk-send.ts";
 import { runRetentionSweep } from "./retention.ts";
 import { buildTemplatePdfKey } from "./services/storage-keys.ts";
 import {
@@ -48,6 +50,11 @@ const createdUsers: string[] = [];
 before(async () => {
   database = await openTestDatabase();
   storageDir = await mkdtemp(path.join(tmpdir(), "signudoc-templates-"));
+  // So a draft can get as far as the send checks.
+  Object.assign(process.env, {
+    EMAIL_CAPTURE_DIR: path.join(storageDir, "outbox"),
+    EMAIL_DRIVER: "capture",
+  });
   storageService = createStorageService({
     env: { STORAGE_DRIVER: "local", STORAGE_LOCAL_DIR: storageDir },
   });
@@ -199,6 +206,7 @@ test("a template keeps the document, the fields and the order, and no one's name
       id: template.id,
       name: "Residential lease",
       pageCountLabel: "2 pages",
+      prefilledKeys: [],
       roleNames: ["Tenant", "Landlord"],
     },
   ]);
@@ -789,5 +797,235 @@ test("a template saved while its account is being deleted leaves no document beh
     (await database.query(`select 1 from "user" where id = $1`, [userId]))
       .rowCount,
     0,
+  );
+});
+
+/** A one-page draft for two signers with book_title twice and author_name once. */
+async function createPrefilledDraft(userId: string) {
+  const draft = await createDraftEnvelope(
+    userId,
+    {
+      sourcePdf: { body: sourcePdf, filename: "agreement.pdf" },
+      title: "Agreement",
+    },
+    { database, storageService },
+  );
+  const envelopeId = draft.envelope.id;
+  const saved = await replaceDraftEnvelopeSigners(
+    userId,
+    envelopeId,
+    {
+      signers: [
+        { email: "pat@example.test", name: "Pat Publisher" },
+        { email: "ari@example.test", name: "Ari Author" },
+      ],
+    },
+    database,
+  );
+  const [pat, ari] = saved.signers.map((signer) => signer.id);
+
+  await replaceDraftEnvelopeFields(
+    userId,
+    envelopeId,
+    {
+      fields: [
+        field(pat!, "signature", 0.6),
+        field(ari!, "signature", 0.7),
+        field(pat!, "prefilled", 0.1, {
+          prefillKey: "author_name",
+          prefillValue: "Ari Author",
+        }),
+        field(pat!, "prefilled", 0.15, {
+          prefillKey: "book_title",
+          prefillValue: "The Long Road",
+        }),
+        field(pat!, "prefilled", 0.2, {
+          page: 2,
+          prefillKey: "book_title",
+          prefillValue: "The Long Road",
+        }),
+      ],
+    },
+    database,
+  );
+
+  return { envelopeId };
+}
+
+async function saveTemplateFromPrefilledDraft(userId: string) {
+  const { envelopeId } = await createPrefilledDraft(userId);
+
+  return saveEnvelopeAsTemplate(
+    userId,
+    envelopeId,
+    { name: "Author agreement" },
+    { database, storageService },
+  );
+}
+
+const twoPeople = [
+  { email: "gail@example.test", name: "Gail Publisher" },
+  { email: "noor@example.test", name: "Noor Writer" },
+];
+
+async function prefilledValuesOf(envelopeId: string) {
+  const rows = await database.query<{ prefill_key: string; value: string }>(
+    `select prefill_key, value from fields
+     where envelope_id = $1 and type = 'prefilled'
+     order by page, y`,
+    [envelopeId],
+  );
+
+  return rows.rows.map((row) => [row.prefill_key, row.value]);
+}
+
+test("sending a draft with a blank prefilled field is refused", async () => {
+  const userId = await createUser();
+  const { envelopeId } = await createPrefilledDraft(userId);
+  const prepared = await getPrepareEnvelopeDataForUser(userId, envelopeId, {
+    database,
+  });
+
+  await replaceDraftEnvelopeFields(
+    userId,
+    envelopeId,
+    {
+      fields: prepared!.fields.map((placed) => ({
+        ...placed,
+        prefillValue:
+          placed.prefillKey === "author_name" ? undefined : placed.value,
+        value: undefined,
+      })),
+    },
+    database,
+  );
+
+  await assert.rejects(
+    sendDraftEnvelope(
+      userId,
+      envelopeId,
+      { senderEmail: "sam@example.test", senderName: "Sam Sender" },
+      { database },
+    ),
+    (error: unknown) =>
+      error instanceof EnvelopeMutationError &&
+      error.statusCode === 400 &&
+      error.message === 'Fill in "author_name" before sending.',
+  );
+});
+
+test("saving a draft as a template keeps prefillKey but drops value", async () => {
+  const userId = await createUser();
+  const template = await saveTemplateFromPrefilledDraft(userId);
+  const stored = await database.query<{ fields: unknown }>(
+    `select fields from templates where id = $1`,
+    [template.id],
+  );
+  const text = JSON.stringify(stored.rows[0]!.fields);
+
+  assert.ok(text.includes("book_title"));
+  assert.ok(!text.includes("The Long Road"));
+  assert.ok(!text.includes("Ari Author"));
+});
+
+test("template list returns prefilledKeys once each, in page order", async () => {
+  const userId = await createUser();
+
+  await saveTemplateFromPrefilledDraft(userId);
+
+  const [listed] = await listTemplatesForUser(userId, database);
+
+  assert.deepEqual(listed?.prefilledKeys, ["author_name", "book_title"]);
+});
+
+test("createDraftFromTemplate fills every field with that key from values", async () => {
+  const userId = await createUser();
+  const template = await saveTemplateFromPrefilledDraft(userId);
+  const made = await createDraftFromTemplate(
+    userId,
+    template.id,
+    {
+      signers: twoPeople,
+      title: "Agreement for Noor",
+      values: { author_name: " Noor Writer ", book_title: "Night Garden" },
+    },
+    { database, storageService },
+  );
+
+  assert.deepEqual(await prefilledValuesOf(made.envelopeId), [
+    ["author_name", "Noor Writer"],
+    ["book_title", "Night Garden"],
+    ["book_title", "Night Garden"],
+  ]);
+});
+
+test("createDraftFromTemplate with a missing or blank value is refused and leaves no draft", async () => {
+  const userId = await createUser();
+  const template = await saveTemplateFromPrefilledDraft(userId);
+  const before = await countEnvelopes(userId);
+
+  for (const values of [
+    { book_title: "Night Garden" },
+    { author_name: "  ", book_title: "Night Garden" },
+  ]) {
+    await assert.rejects(
+      createDraftFromTemplate(
+        userId,
+        template.id,
+        { signers: twoPeople, title: "Agreement", values },
+        { database, storageService },
+      ),
+      (error: unknown) =>
+        error instanceof TemplateError &&
+        error.statusCode === 400 &&
+        error.message === 'Missing a value for "author_name".',
+    );
+  }
+
+  assert.equal(await countEnvelopes(userId), before);
+});
+
+test("createDraftFromTemplate with an unknown key is refused", async () => {
+  const userId = await createUser();
+  const template = await saveTemplateFromPrefilledDraft(userId);
+
+  await assert.rejects(
+    createDraftFromTemplate(
+      userId,
+      template.id,
+      {
+        signers: twoPeople,
+        title: "Agreement",
+        values: {
+          author_name: "Noor Writer",
+          book_title: "Night Garden",
+          royalty: "10%",
+        },
+      },
+      { database, storageService },
+    ),
+    (error: unknown) =>
+      error instanceof TemplateError &&
+      error.statusCode === 400 &&
+      error.message === 'Unknown value "royalty" for this template.',
+  );
+});
+
+test("a template with prefilled fields cannot be bulk sent", async () => {
+  const userId = await createUser();
+  const template = await saveTemplateFromPrefilledDraft(userId);
+
+  await assert.rejects(
+    bulkSendFromTemplate(
+      userId,
+      template.id,
+      { csv: "name,email\nNoor Writer,noor@example.test\n" },
+      { database, storageService },
+    ),
+    (error: unknown) =>
+      error instanceof BulkSendError &&
+      error.statusCode === 400 &&
+      error.message ===
+        "Templates with sender-filled fields can't be bulk sent.",
   );
 });

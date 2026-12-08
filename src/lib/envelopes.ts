@@ -1612,13 +1612,22 @@ function buildFieldsBySigner(
 }
 
 /**
- * What is unfinished about a dropdown or a radio group, in words for the
- * sender, or null when every one of them can be answered.
+ * What is unfinished about a prefilled field, a dropdown or a radio group,
+ * in words for the sender, or null when every one of them is ready.
  */
 function describeChoiceProblem(
   signers: readonly PersistedSignerRecord[],
   fields: readonly FieldRecord[],
 ): string | null {
+  // The sender gives a prefilled field's value; it cannot go out empty.
+  const blankPrefilled = fields.find(
+    (field) => field.type === "prefilled" && !field.value?.trim(),
+  );
+
+  if (blankPrefilled) {
+    return `Fill in "${blankPrefilled.label ?? blankPrefilled.prefillKey ?? "Sender fills"}" before sending.`;
+  }
+
   const problem = findChoiceFieldProblem(fields);
 
   if (!problem) {
