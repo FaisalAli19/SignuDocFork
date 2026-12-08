@@ -1,4 +1,4 @@
-import { type Branding } from "../branding.ts";
+import { accountSenderFields, type Branding } from "../branding.ts";
 import { formatDeadline } from "../envelope-deadline.ts";
 import { escapeHtml } from "../utils/html.ts";
 import { withUserEmailLegalFooter } from "./email-legal-footer.ts";
@@ -143,6 +143,7 @@ export function buildSigningInvitationEmail(
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "signing_invitation",

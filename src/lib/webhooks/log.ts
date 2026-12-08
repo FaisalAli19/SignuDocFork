@@ -42,9 +42,13 @@ const SUMMARY_COLUMNS = `
   delivered_at AS "deliveredAt"
 `;
 
-/** The newest deliveries to one endpoint. */
+/**
+ * The newest deliveries to one endpoint of this owner (null for the
+ * install's own endpoints, or an account's id). None for another owner's.
+ */
 export async function listEndpointDeliveries(
   endpointId: string,
+  owner: string | null = null,
   database: DbExecutor = getDb(),
 ): Promise<WebhookDeliverySummary[]> {
   return queryMany<WebhookDeliverySummary>(
@@ -53,22 +57,28 @@ export async function listEndpointDeliveries(
       SELECT ${SUMMARY_COLUMNS}
       FROM webhook_deliveries
       WHERE endpoint_id = $1
+        AND EXISTS (
+          SELECT 1 FROM webhook_endpoints e
+          WHERE e.id = $1 AND e.owner_user_id IS NOT DISTINCT FROM $3
+        )
       ORDER BY created_at DESC, id DESC
       LIMIT $2
     `,
-    [endpointId, MAX_LOG_ROWS],
+    [endpointId, MAX_LOG_ROWS, owner],
   );
 }
 
 /**
  * Puts a delivery back in line to be sent now, with a full set of tries.
  * What its last try got is cleared, so it no longer reads as delivered.
- * False when there is no such delivery or it is being sent this moment.
+ * False when there is no such delivery to an endpoint of this owner (null
+ * for the install's own), or it is being sent this moment.
  */
 export async function resendWebhookDelivery(
   id: string,
   database: DbExecutor = getDb(),
   now: number = Math.floor(Date.now() / 1000),
+  owner: string | null = null,
 ): Promise<boolean> {
   const result = await database.query(
     `
@@ -77,8 +87,13 @@ export async function resendWebhookDelivery(
           locked_until = NULL, delivered_at = NULL, last_status_code = NULL,
           last_error = NULL, updated_at = $2
       WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2)
+        AND EXISTS (
+          SELECT 1 FROM webhook_endpoints e
+          WHERE e.id = webhook_deliveries.endpoint_id
+            AND e.owner_user_id IS NOT DISTINCT FROM $3
+        )
     `,
-    [id, now],
+    [id, now, owner],
   );
 
   return (result.rowCount ?? 0) === 1;
@@ -123,12 +138,15 @@ function decodeCursor(
 /**
  * Deliveries for the API, newest first, for an app that wants to catch up
  * on what it missed. Envelope events only: tests are left out. Null for a
- * cursor this API did not give out.
+ * cursor this API did not give out. With ownerUserId, only deliveries to
+ * that account's own endpoints; without, the whole install's (for a key
+ * that acts for the organization).
  */
 export async function listApiWebhookDeliveries(
   query: {
     cursor?: string;
     limit: number;
+    ownerUserId?: string;
     since?: number;
     status?: "delivered" | "failed" | "pending";
     type?: string;
@@ -153,6 +171,9 @@ export async function listApiWebhookDeliveries(
         AND ($2::text IS NULL OR status = $2)
         AND ($3::text IS NULL OR event_type = $3)
         AND ($4::bigint IS NULL OR (created_at, id) < ($4, $5::text))
+        AND ($7::text IS NULL OR endpoint_id IN (
+          SELECT id FROM webhook_endpoints WHERE owner_user_id = $7
+        ))
       ORDER BY created_at DESC, id DESC
       LIMIT $6
     `,
@@ -163,6 +184,7 @@ export async function listApiWebhookDeliveries(
       after?.createdAt ?? null,
       after?.id ?? null,
       query.limit + 1,
+      query.ownerUserId ?? null,
     ],
   );
   const page = rows.slice(0, query.limit);

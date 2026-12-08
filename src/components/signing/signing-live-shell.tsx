@@ -118,7 +118,9 @@ function getSignerInitials(name: string): string {
   return getInitials(name, { max: 4 });
 }
 
-function getFieldFrame(field: SigningCurrentField | SigningVisibleField) {
+function getFieldFrame(
+  field: Pick<SigningVisibleField, "height" | "width" | "x" | "y">,
+) {
   return {
     height: `${field.height * 100}%`,
     left: `${field.x * 100}%`,
@@ -619,6 +621,9 @@ export function SigningLiveShell({
     (field) => field.page === activePage,
   );
   const pageVisibleFields = record.visibleFields.filter(
+    (field) => field.page === activePage,
+  );
+  const pagePrefilledFields = record.prefilledFields.filter(
     (field) => field.page === activePage,
   );
   const enteredValues: EnteredValues = {
@@ -1231,11 +1236,15 @@ export function SigningLiveShell({
 
                 <div className="flex justify-center xl:justify-end">
                   <SigningToolbarStatus
-                    hasLockedFields={pageVisibleFields.length > 0}
+                    hasLockedFields={
+                      pageVisibleFields.length > 0 ||
+                      pagePrefilledFields.length > 0
+                    }
                     pageHasNoFields={
                       isDocumentReady &&
                       pageCurrentFields.length === 0 &&
-                      pageVisibleFields.length === 0
+                      pageVisibleFields.length === 0 &&
+                      pagePrefilledFields.length === 0
                     }
                     remainingFields={remainingFields}
                   />
@@ -1288,6 +1297,12 @@ export function SigningLiveShell({
                       {isDocumentReady
                         ? pageVisibleFields.map((field) => (
                             <VisibleFieldStamp field={field} key={field.id} />
+                          ))
+                        : null}
+
+                      {isDocumentReady
+                        ? pagePrefilledFields.map((field) => (
+                            <PrefilledFieldStamp field={field} key={field.id} />
                           ))
                         : null}
 
@@ -2045,6 +2060,30 @@ function CurrentSignerField({
         </svg>
       ) : null}
     </button>
+  );
+}
+
+/** A value the sender filled in: shown as it will be printed, not editable. */
+function PrefilledFieldStamp({
+  field,
+}: {
+  field: SigningPayload["prefilledFields"][number];
+}) {
+  return (
+    <div
+      className="field-box pointer-events-none absolute z-1 overflow-hidden rounded-[0.375rem] border border-(--border-strong) bg-[rgba(28,29,43,0.03)] text-(--secondary)"
+      data-signing-field="true"
+      style={getFieldFrame(field)}
+    >
+      <div className="flex h-full w-full items-center overflow-hidden px-1">
+        <FittedFieldText
+          as="p"
+          className="truncate font-medium"
+          maxPixels={12}
+          text={field.value}
+        />
+      </div>
+    </div>
   );
 }
 

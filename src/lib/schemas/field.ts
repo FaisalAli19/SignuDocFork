@@ -27,6 +27,12 @@ const alwaysRequiredFieldTypeSet: ReadonlySet<FieldType> = new Set(
 );
 
 export const fieldTypeSchema = z.enum(fieldTypes);
+
+// A prefilled field's key: what an API caller names its value by.
+export const PREFILL_KEY_PATTERN = /^[a-z0-9_]{1,40}$/;
+const PREFILL_KEY_MESSAGE =
+  "A key is 1 to 40 lowercase letters, digits or underscores";
+export const MAX_PREFILL_VALUE_LENGTH = 500;
 export const fieldInputMethodSchema = z.enum(fieldInputMethods);
 
 function isWellFormedUnicode(value: string): boolean {
@@ -67,6 +73,14 @@ export const fieldPlacementSchema = z
     groupId: z.string().trim().min(1).max(64).optional(),
     // What a date field stamps. Left out, it stamps the day.
     dateFormat: z.enum(dateFormats).optional(),
+    // Names a prefilled field's value, so an API caller can fill it in.
+    prefillKey: z
+      .string()
+      .regex(PREFILL_KEY_PATTERN, PREFILL_KEY_MESSAGE)
+      .optional(),
+    // A prefilled field's value, as the sender gave it on a draft. Stored
+    // as the field's value; a template keeps none.
+    prefillValue: optionalTrimmedString(MAX_PREFILL_VALUE_LENGTH),
   })
   .superRefine((field, ctx) => {
     if (field.label !== undefined && !isWellFormedUnicode(field.label)) {
@@ -101,6 +115,25 @@ export const fieldPlacementSchema = z
         code: z.ZodIssueCode.custom,
         message: "Each choice in a dropdown must be different",
         path: ["options"],
+      });
+    }
+
+    if ((field.type === "prefilled") !== (field.prefillKey !== undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          field.type === "prefilled"
+            ? "A prefilled field needs a key"
+            : "Only prefilled fields have a key",
+        path: ["prefillKey"],
+      });
+    }
+
+    if (field.prefillValue !== undefined && field.type !== "prefilled") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Only prefilled fields have a value set by the sender",
+        path: ["prefillValue"],
       });
     }
 

@@ -9,12 +9,17 @@ import {
 import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
 import {
   authorizeDirectUpload,
+  authorizeS3DirectUpload,
   DirectUploadRequestError,
 } from "@/lib/services/direct-upload";
-import { supportsDirectUploads } from "@/lib/services/storage";
+import {
+  resolveStorageDriver,
+  supportsDirectUploads,
+} from "@/lib/services/storage";
 
 // Hands the browser a short-lived signed URL for sending one PDF straight to
-// Vercel Blob. Called by the Blob SDK from the upload page, never by hand.
+// storage. On Vercel Blob it is called by the Blob SDK from the upload page;
+// on S3 storage by the upload page itself. Never by hand.
 export async function POST(request: Request) {
   const sessionResult = await requireVerifiedSenderSession(request);
 
@@ -44,12 +49,16 @@ export async function POST(request: Request) {
   }
 
   try {
+    const body = await request.json().catch(() => null);
+
     return NextResponse.json(
-      await authorizeDirectUpload({
-        body: await request.json().catch(() => null),
-        request,
-        userId: session.user.id,
-      }),
+      resolveStorageDriver() === "s3"
+        ? await authorizeS3DirectUpload({ body, userId: session.user.id })
+        : await authorizeDirectUpload({
+            body,
+            request,
+            userId: session.user.id,
+          }),
     );
   } catch (error) {
     if (error instanceof DirectUploadRequestError) {

@@ -15,9 +15,10 @@ import {
 } from "./db/connection.ts";
 import { recordSystemAuditEvent } from "./services/system-audit.ts";
 
-// API keys for the public API. An administrator creates one in Settings,
-// sees it once, and from then on it acts as that administrator. Only a
-// hash of the key is stored. See db/migrations/20261118090000_api_keys.sql.
+// API keys for the public API. Any verified account creates one in
+// Settings, sees it once, and from then on it acts as that account. A key
+// an administrator made stops when they are no longer one. Only a hash of
+// the key is stored. See db/migrations/20261118090000_api_keys.sql.
 
 export const API_KEY_PREFIX = "sdk_";
 export const MAX_API_KEYS_PER_USER = 25;
@@ -63,6 +64,12 @@ export type ApiKeySummary = {
 
 export type ApiKeyPrincipal = {
   apiKey: {
+    /**
+     * True for a key an administrator made while they are still one. Only
+     * such a key may use the few endpoints that cover the whole install;
+     * any other key acts as its own account alone.
+     */
+    actsForOrganization: boolean;
     id: string;
     name: string;
     scope: ApiKeyScope;
@@ -193,14 +200,14 @@ export async function createApiKey(
     // Held while counting, so two requests at once cannot both slip under
     // the limit, and while the role is checked, so a removal that lands at
     // the same moment is seen.
-    const owner = await queryOne<{ role: string }>(
+    const owner = await queryOne<{ emailVerified: boolean; role: string }>(
       tx,
-      `SELECT role FROM "user" WHERE id = $1 FOR UPDATE`,
+      `SELECT role, "emailVerified" AS "emailVerified" FROM "user" WHERE id = $1 FOR UPDATE`,
       [actor.userId],
     );
 
-    if (!isAdminRow(owner)) {
-      throw new ApiKeyError("Only an administrator can do this.", 403);
+    if (!owner || owner.emailVerified !== true) {
+      throw new ApiKeyError("Verify your email address first.", 403);
     }
 
     const active = await queryOne<{ count: number }>(
@@ -225,8 +232,9 @@ export async function createApiKey(
     await tx.query(
       `
         INSERT INTO api_keys (
-          id, user_id, name, prefix, key_hash, scope, created_at, expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          id, user_id, name, prefix, key_hash, scope, created_at, expires_at,
+          created_as_admin
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       `,
       [
         id,
@@ -237,6 +245,7 @@ export async function createApiKey(
         input.scope,
         createdAt,
         expiresAt,
+        isAdminRow(owner),
       ],
     );
     await recordSystemAuditEvent(
@@ -245,6 +254,8 @@ export async function createApiKey(
         actorUserId: actor.userId,
         createdAt,
         event: "api_key_created",
+        // The account the key acts as: always the one that made it.
+        targetUserId: actor.userId,
         ipAddress: actor.ipAddress ?? null,
         metadata: {
           apiKeyId: id,
@@ -407,9 +418,106 @@ export async function revokeApiKey(
 }
 
 /**
- * Revokes every key an account still has, inside the caller's transaction.
- * Called when the account stops being an administrator, so that making it
- * one again later does not quietly bring old keys back.
+ * An account's own keys, as listApiKeys shows them: every one that is
+ * not revoked, newest first, then the most recently revoked.
+ */
+export async function listApiKeysForAccount(
+  userId: string,
+  database: DbExecutor = getDb(),
+): Promise<ApiKeySummary[]> {
+  return queryMany<ApiKeySummary>(
+    database,
+    `
+      WITH listed AS (
+        SELECT id, 0 AS list_group, created_at AS sorted_by
+        FROM api_keys
+        WHERE user_id = $1 AND revoked_at IS NULL
+        UNION ALL
+        (
+          SELECT id, 1 AS list_group, revoked_at AS sorted_by
+          FROM api_keys
+          WHERE user_id = $1 AND revoked_at IS NOT NULL
+          ORDER BY revoked_at DESC, id
+          LIMIT $2
+        )
+      )
+      SELECT ${SUMMARY_COLUMNS}
+      FROM listed l
+      JOIN api_keys k ON k.id = l.id
+      JOIN "user" u ON u.id = k.user_id
+      ORDER BY l.list_group, l.sorted_by DESC, k.id
+    `,
+    [userId, LISTED_REVOKED_API_KEYS],
+  );
+}
+
+/**
+ * Revokes one of the actor's own keys. False when there is no such key or
+ * it belongs to someone else, which look the same. Revoking twice is fine.
+ */
+export async function revokeApiKeyForAccount(
+  actor: Actor,
+  keyId: string,
+  database: DbPool = getDb(),
+): Promise<boolean> {
+  const revokedAt = nowInSeconds();
+
+  return withTransaction(async (tx) => {
+    const key = await queryOne<{
+      name: string;
+      prefix: string;
+      revokedAt: number | null;
+    }>(
+      tx,
+      `
+        SELECT name, prefix, revoked_at AS "revokedAt"
+        FROM api_keys
+        WHERE id = $1 AND user_id = $2
+        FOR UPDATE
+      `,
+      [keyId, actor.userId],
+    );
+
+    if (!key) {
+      return false;
+    }
+
+    if (key.revokedAt !== null) {
+      return true;
+    }
+
+    await tx.query(`UPDATE api_keys SET revoked_at = $1 WHERE id = $2`, [
+      revokedAt,
+      keyId,
+    ]);
+    await recordSystemAuditEvent(
+      {
+        actorEmail: actor.email,
+        actorUserId: actor.userId,
+        createdAt: revokedAt,
+        event: "api_key_revoked",
+        ipAddress: actor.ipAddress ?? null,
+        metadata: {
+          apiKeyId: keyId,
+          name: key.name,
+          prefix: key.prefix,
+          reason: "revoked",
+        },
+        targetUserId: actor.userId,
+        userAgent: actor.userAgent ?? null,
+      },
+      tx,
+    );
+
+    return true;
+  }, database);
+}
+
+/**
+ * Revokes every key an account made as an administrator, inside the
+ * caller's transaction. Called when the account stops being one, so that
+ * making it one again later does not quietly bring old keys back. Keys it
+ * made as an ordinary account act as that account and are kept.
  */
 export async function revokeApiKeysForUser(
   userId: string,
@@ -425,7 +533,7 @@ export async function revokeApiKeysForUser(
     `
       UPDATE api_keys
       SET revoked_at = $1
-      WHERE user_id = $2 AND revoked_at IS NULL
+      WHERE user_id = $2 AND revoked_at IS NULL AND created_as_admin
       RETURNING id, name, prefix
     `,
     [revokedAt, userId],
@@ -474,6 +582,7 @@ export async function authenticateApiKey(
     emailVerified: boolean;
     id: string;
     keyHash: string;
+    createdAsAdmin: boolean;
     lastUsedAt: number | null;
     name: string;
     role: string;
@@ -489,6 +598,7 @@ export async function authenticateApiKey(
         k.scope,
         k.key_hash AS "keyHash",
         k.last_used_at AS "lastUsedAt",
+        k.created_as_admin AS "createdAsAdmin",
         u.id AS "userId",
         u.email,
         u.name AS "userName",
@@ -508,7 +618,9 @@ export async function authenticateApiKey(
 
   if (
     !row ||
-    row.role !== "admin" ||
+    // A key made by an administrator acts for the organization, and stops
+    // when its maker is no longer one. Any other key acts as its account.
+    (row.createdAsAdmin && row.role !== "admin") ||
     row.emailVerified !== true ||
     // The lookup was by hash already; this only guards against a database
     // that compares text loosely.
@@ -540,7 +652,13 @@ export async function authenticateApiKey(
   }
 
   return {
-    apiKey: { id: row.id, name: row.name, scope: row.scope },
+    apiKey: {
+      // A key past the check above whose maker was an administrator still is.
+      actsForOrganization: row.createdAsAdmin,
+      id: row.id,
+      name: row.name,
+      scope: row.scope,
+    },
     user: { email: row.email, id: row.userId, name: row.userName },
   };
 }

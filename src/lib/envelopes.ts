@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import { type Branding } from "./branding.ts";
+import { getOwnerBranding } from "./account-branding.ts";
+import { accountSenderFields, type Branding } from "./branding.ts";
 import { removeUnclaimedEnvelopeCertificates } from "./certificate-cleanup.ts";
 import {
   type DbExecutor,
@@ -78,7 +79,7 @@ import {
   parseSignatureMeaning,
   signatureMeaningLabel,
 } from "./part11.ts";
-import { getBranding, readStoredSettings } from "./settings.ts";
+import { readStoredSettings } from "./settings.ts";
 import { type RecipientRole, type SignatureMeaning } from "./types/domain.ts";
 import { importPdfDocument } from "./services/document-import.ts";
 import {
@@ -299,6 +300,7 @@ type FieldRow = {
   checked: boolean | null;
   createdAt: number;
   dateFormat: DateFormat | null;
+  prefillKey: string | null;
   envelopeId: string;
   groupId: string | null;
   height: number;
@@ -326,6 +328,11 @@ type FieldRow = {
 function shouldCountFieldForSignerSummary(
   field: Pick<FieldRecord, "required" | "type">,
 ): boolean {
+  // The sender fills it in; it is never the signer's to do.
+  if (field.type === "prefilled") {
+    return false;
+  }
+
   if (field.type === "signature" || field.type === "initials") {
     return true;
   }
@@ -390,6 +397,7 @@ type ReviewFieldSummary =
   | "Name"
   | "Number"
   | "Radio group"
+  | "Sender fills"
   | "Signature"
   | "Text";
 
@@ -603,6 +611,7 @@ const FIELD_TYPE_SUMMARY_LABELS: Record<
   initials: "Initials",
   name: "Name",
   number: "Number",
+  prefilled: "Sender fills",
   radio: "Radio group",
   signature: "Signature",
   text: "Text",
@@ -615,6 +624,7 @@ const FIELD_TYPE_SORT_ORDER: Record<FieldRecord["type"], number> = {
   initials: 1,
   name: 3,
   number: 5,
+  prefilled: 9,
   radio: 8,
   signature: 0,
   text: 4,
@@ -1179,6 +1189,7 @@ function mapFieldRow(row: FieldRow): PersistedFieldRecord {
     label: row.label ?? undefined,
     options: row.options ?? undefined,
     page: row.page,
+    prefillKey: row.prefillKey ?? undefined,
     required: row.required,
     signerId: row.signerId,
     submittedAt: row.submittedAt,
@@ -1481,6 +1492,7 @@ async function listFieldsForEnvelopeIds(
         options,
         group_id AS "groupId",
         date_format AS "dateFormat",
+        prefill_key AS "prefillKey",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
@@ -1600,13 +1612,22 @@ function buildFieldsBySigner(
 }
 
 /**
- * What is unfinished about a dropdown or a radio group, in words for the
- * sender, or null when every one of them can be answered.
+ * What is unfinished about a prefilled field, a dropdown or a radio group,
+ * in words for the sender, or null when every one of them is ready.
  */
 function describeChoiceProblem(
   signers: readonly PersistedSignerRecord[],
   fields: readonly FieldRecord[],
 ): string | null {
+  // The sender gives a prefilled field's value; it cannot go out empty.
+  const blankPrefilled = fields.find(
+    (field) => field.type === "prefilled" && !field.value?.trim(),
+  );
+
+  if (blankPrefilled) {
+    return `Fill in "${blankPrefilled.label ?? blankPrefilled.prefillKey ?? "Sender fills"}" before sending.`;
+  }
+
   const problem = findChoiceFieldProblem(fields);
 
   if (!problem) {
@@ -1776,6 +1797,7 @@ function buildVoidNotificationEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "void_notification" as const,
@@ -3361,7 +3383,7 @@ export async function sendDraftEnvelope(
   let branding: Branding;
 
   try {
-    branding = await getBranding();
+    branding = await getOwnerBranding(userId, database);
     invitationMessageIds.set(
       firstSigner.id,
       (
@@ -3704,7 +3726,7 @@ export async function correctSentEnvelopeSigner(
   // Read settings before taking the envelope lock: an uncached read inside the
   // transaction borrows a second pool connection, and overlapping corrections
   // holding the others while they wait on the lock would starve it.
-  const branding = await getBranding();
+  const branding = await getOwnerBranding(userId, database);
   const emailAddresses = emailService ? null : await resolveEmailAddresses();
 
   return withTransaction(async (tx) => {
@@ -4253,7 +4275,9 @@ async function voidSentEnvelopeOnce(
   const storedCertificateKeys: string[] = [];
   // The seal's key and the install's name, read before the transaction:
   // sealing inside it then needs no second connection from the pool.
-  const seal = await loadInstallSealer();
+  const seal = await loadInstallSealer(
+    await getOwnerBranding(userId, database),
+  );
 
   await withTransaction(async (tx) => {
     // Taken before the certificates are made. They have fixed keys, so a
@@ -4427,7 +4451,7 @@ async function voidSentEnvelopeOnce(
   });
 
   if (emailService && invitedSigners.length > 0) {
-    const branding = await getBranding().catch(() => null);
+    const branding = await getOwnerBranding(userId, database).catch(() => null);
 
     await Promise.all(
       invitedSigners.map(async (signer) => {
@@ -4606,9 +4630,10 @@ export async function replaceDraftEnvelopeFields(
             updated_at,
             options,
             group_id,
-            date_format
+            date_format,
+            prefill_key
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $17, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $18
           )
         `,
         [
@@ -4630,6 +4655,8 @@ export async function replaceDraftEnvelopeFields(
             : null,
           field.groupId ?? null,
           field.type === "date" ? (field.dateFormat ?? null) : null,
+          field.type === "prefilled" ? (field.prefillValue ?? null) : null,
+          field.type === "prefilled" ? (field.prefillKey ?? null) : null,
         ],
       );
     }

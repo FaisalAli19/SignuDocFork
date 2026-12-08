@@ -98,6 +98,10 @@ export async function enqueueWebhookDeliveries(
         id, $1, $2, $3, $4, 'pending', 0, $5, $6, $6
       FROM webhook_endpoints
       WHERE enabled AND $1 = ANY(events)
+        -- The install's own endpoints get every envelope; an account's get
+        -- only that account's.
+        AND (owner_user_id IS NULL
+          OR owner_user_id = (SELECT user_id FROM envelopes WHERE id = $2))
       -- An endpoint being removed at this moment is waited for and then
       -- skipped, instead of failing this envelope's change on the foreign
       -- key once the removal commits. The lock also keeps a matching

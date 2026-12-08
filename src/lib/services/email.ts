@@ -12,8 +12,18 @@ import {
   readEnv,
   type EnvSource,
 } from "../utils/env.ts";
-import { buildEmailAddresses, type EmailAddresses } from "./email-addresses.ts";
+import {
+  buildEmailAddresses,
+  withSenderName,
+  type EmailAddresses,
+} from "./email-addresses.ts";
 import { CAPTURED_MESSAGE_ID_PREFIX } from "./captured-email.ts";
+import {
+  createMailgunEmailService,
+  mailgunFallbackSenderAddress,
+  MAILGUN_MAX_ATTACHMENT_BYTES,
+} from "./email/mailgun.ts";
+import { RATE_LIMIT_RETRIES, rateLimitWaitMs, waitFor } from "./email/retry.ts";
 import {
   assertServiceConfig,
   ServiceConfigurationError,
@@ -27,7 +37,7 @@ const EMAIL_ENV_KEYS = ["RESEND_API_KEY"] as const;
 const DEFAULT_CAPTURE_DIR = ".data/outbox";
 const DEFAULT_CAPTURE_SENDER_ADDRESS = "dev@signudoc.localhost";
 
-export type EmailDriver = "capture" | "resend";
+export type EmailDriver = "capture" | "mailgun" | "resend";
 
 export type EmailAttachment = {
   content: Uint8Array;
@@ -44,16 +54,32 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export function fitsAsAttachments(
   attachments: readonly EmailAttachment[],
+  env: EnvSource = process.env,
 ): boolean {
+  let limit = MAX_ATTACHMENT_BYTES;
+
+  try {
+    if (resolveEmailDriver(env) === "mailgun") {
+      limit = MAILGUN_MAX_ATTACHMENT_BYTES;
+    }
+  } catch {
+    // An unknown driver sends nothing; the limit does not matter.
+  }
+
   return (
     attachments.reduce((total, item) => total + item.content.byteLength, 0) <=
-    MAX_ATTACHMENT_BYTES
+    limit
   );
 }
 
 export type TransactionalEmailMessage = {
   /** Not allowed in sendBatch: Resend's batch endpoint takes none. */
   attachments?: EmailAttachment[];
+  /**
+   * The display name in From, in place of the install's: the name of the
+   * account an envelope belongs to. The address stays the install's.
+   */
+  fromName?: string;
   htmlBody?: string;
   replyTo?: string;
   subject: string;
@@ -74,6 +100,8 @@ export type EmailSendOptions = {
 
 type CreateEmailServiceOptions = {
   env?: EnvSource;
+  /** Replaced in tests of the Mailgun driver, which talks to it with fetch. */
+  fetchImpl?: typeof fetch;
   /** Replaced in tests, where there is no database to read settings from. */
   resolveAddresses?: () => Promise<EmailAddresses>;
   resendClient?: Resend;
@@ -81,23 +109,10 @@ type CreateEmailServiceOptions = {
   wait?: (milliseconds: number) => Promise<void>;
 };
 
-/** How often a message Resend turned away for rate is tried again. */
-const RATE_LIMIT_RETRIES = 3;
-const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
-const MAX_RATE_LIMIT_WAIT_MS = 5_000;
-
 type ResendResult = {
   error: { name: string } | null;
   headers: Record<string, string> | null;
 };
-
-function rateLimitWaitMs(headers: Record<string, string> | null): number {
-  const seconds = Number(headers?.["retry-after"]);
-
-  return Number.isFinite(seconds) && seconds > 0
-    ? Math.min(seconds * 1000, MAX_RATE_LIMIT_WAIT_MS)
-    : DEFAULT_RATE_LIMIT_WAIT_MS;
-}
 
 /**
  * Resend allows a team so many requests a second, across everything that
@@ -120,14 +135,8 @@ async function sendWithinRateLimit<T extends ResendResult>(
       return result;
     }
 
-    await wait(rateLimitWaitMs(result.headers));
+    await wait(rateLimitWaitMs(result.headers?.["retry-after"]));
   }
-}
-
-function waitFor(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
 }
 
 function getResendErrorMessage(error: unknown): string {
@@ -167,7 +176,7 @@ function buildResendPayload(
           })),
         }
       : {}),
-    from: config.senderAddress,
+    from: withSenderName(config.senderAddress, message.fromName),
     html: message.htmlBody,
     replyTo: message.replyTo ?? config.supportAddress ?? undefined,
     subject: message.subject,
@@ -200,12 +209,16 @@ export function resolveEmailDriver(env: EnvSource = process.env): EmailDriver {
     return "resend";
   }
 
-  if (configuredDriver === "capture" || configuredDriver === "resend") {
+  if (
+    configuredDriver === "capture" ||
+    configuredDriver === "mailgun" ||
+    configuredDriver === "resend"
+  ) {
     return configuredDriver;
   }
 
   throw new Error(
-    `Unknown EMAIL_DRIVER "${configuredDriver}". Use "resend" or "capture".`,
+    `Unknown EMAIL_DRIVER "${configuredDriver}". Use "resend", "mailgun" or "capture".`,
   );
 }
 
@@ -324,9 +337,13 @@ export async function resolveEmailAddresses(
   env: EnvSource = process.env,
 ): Promise<EmailAddresses> {
   const settings = await getSettings(env);
+  const driver = resolveEmailDriver(env);
 
-  return resolveEmailDriver(env) === "capture" &&
-    isCaptureEmailDriverAllowed(env)
+  if (driver === "mailgun") {
+    return buildEmailAddresses(settings, mailgunFallbackSenderAddress(env));
+  }
+
+  return driver === "capture" && isCaptureEmailDriverAllowed(env)
     ? buildEmailAddresses(settings, DEFAULT_CAPTURE_SENDER_ADDRESS)
     : buildEmailAddresses(settings);
 }
@@ -384,12 +401,22 @@ export function createLazyEmailService(
 
 export function createEmailService({
   env = process.env,
+  fetchImpl,
   resolveAddresses = () => resolveEmailAddresses(env),
   resendClient,
   wait = waitFor,
 }: CreateEmailServiceOptions = {}): EmailService {
   if (!resendClient && resolveEmailDriver(env) === "capture") {
     return createCaptureEmailService(env, resolveAddresses);
+  }
+
+  if (!resendClient && resolveEmailDriver(env) === "mailgun") {
+    return createMailgunEmailService({
+      env,
+      fetchImpl,
+      resolveAddresses,
+      sleep: wait,
+    });
   }
 
   if (!resendClient) {

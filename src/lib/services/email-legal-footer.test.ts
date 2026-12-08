@@ -10,6 +10,7 @@ const body = { htmlBody: "<p>Hello</p>", textBody: "Hello" };
 const neutral: Branding = {
   brandColor: null,
   contactUrl: null,
+  emailSender: null,
   hosted: false,
   logoUrl: null,
   organizationName: "Acme Corp",

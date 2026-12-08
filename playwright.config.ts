@@ -23,6 +23,9 @@ export const e2eDataDir = path.resolve(".data", "e2e");
 export const e2eOutboxDir = path.join(e2eDataDir, "outbox");
 // First-run setup asks for this, as it does on a deployment that sets one.
 export const e2eSetupToken = "e2e-setup-token";
+// Lets the test make accounts the way an operator does (/api/operator).
+export const e2eOperatorSecret =
+  "e2e-operator-secret-not-used-anywhere-else-0123456789";
 // A stand-in for eID Easy, so the test can sign with a qualified
 // certificate in the signer's own name without the real service.
 const providerPort = Number(process.env.E2E_PROVIDER_PORT ?? port + 1);
@@ -66,6 +69,7 @@ export default defineConfig({
         EIDEASY_SECRET: "test-secret",
         EMAIL_DRIVER: "capture",
         NEXT_TELEMETRY_DISABLED: "1",
+        OPERATOR_API_SECRET: e2eOperatorSecret,
         // The breach check calls an outside service; the test must not.
         PASSWORD_BREACH_CHECK: "off",
         SETUP_TOKEN: e2eSetupToken,

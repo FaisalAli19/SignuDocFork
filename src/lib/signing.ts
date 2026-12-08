@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 
-import { type Branding } from "./branding.ts";
+import { brandingForEnvelope, getOwnerBranding } from "./account-branding.ts";
+import { accountSenderFields, type Branding } from "./branding.ts";
 import { removeUnclaimedEnvelopeCertificates } from "./certificate-cleanup.ts";
 import {
   type DbExecutor,
@@ -46,11 +47,7 @@ import {
   signerRecordSchema,
   type CopyRecipientRecord,
 } from "./schemas/signer.ts";
-import {
-  getBranding,
-  readStoredSettings,
-  resolveSettings,
-} from "./settings.ts";
+import { readStoredSettings, resolveSettings } from "./settings.ts";
 import {
   checkSigningCredentials,
   describeSigningCredentialFailure,
@@ -204,6 +201,7 @@ type SigningFieldRow = {
   checked: boolean | null;
   createdAt: number;
   dateFormat: DateFormat | null;
+  prefillKey: string | null;
   envelopeId: string;
   groupId: string | null;
   height: number;
@@ -424,6 +422,7 @@ function buildCompletionSenderEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "completion_notification" as const,
@@ -476,6 +475,7 @@ function buildDeclineNotificationEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "decline_notification" as const,
@@ -534,6 +534,7 @@ function buildCompletionSignerEmail(input: {
   );
 
   return {
+    ...accountSenderFields(input.branding),
     htmlBody: legalFooter.htmlBody,
     subject,
     template: "completion_notification" as const,
@@ -556,6 +557,7 @@ function mapFieldRow(row: SigningFieldRow) {
     createdAt: row.createdAt,
     envelopeId: row.envelopeId,
     dateFormat: row.dateFormat ?? undefined,
+    prefillKey: row.prefillKey ?? undefined,
     groupId: row.groupId ?? undefined,
     height: row.height,
     id: row.id,
@@ -736,6 +738,7 @@ async function listFieldRows(
         options,
         group_id AS "groupId",
         date_format AS "dateFormat",
+        prefill_key AS "prefillKey",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
@@ -1041,6 +1044,9 @@ function isFieldSubmissionComplete(
       // One button is never the whole answer: the group is judged together,
       // once every button's value is known.
       return true;
+    case "prefilled":
+      // Filled in by the sender before it was sent.
+      return true;
     default:
       return false;
   }
@@ -1265,7 +1271,7 @@ async function sendCompletionEmails(input: {
   const attach = fitsAsAttachments(attachments);
   const senderName = normalizeSenderName(input.sender);
   const issuedAt = Math.floor(Date.now() / 1000);
-  const branding = await getBranding();
+  const branding = await brandingForEnvelope(input.envelopeId);
   // Signers first, then the people who only get a copy: the place in this
   // list is part of each message's idempotency key.
   const recipients = [
@@ -1492,7 +1498,7 @@ export async function sendSignerEmailCode(
   }
 
   const issued = issueEmailCode();
-  const branding = await getBranding();
+  const branding = await getOwnerBranding(context.envelope.userId, database);
   // Claim the resend window and save the code in one statement, so two
   // tabs cannot both send, leaving one emailed code already replaced.
   const presentedTokenHash = hashOpaqueToken(token);
@@ -1584,6 +1590,7 @@ export async function sendSignerEmailCode(
 
   try {
     delivery = await emailService.send({
+      ...accountSenderFields(branding),
       htmlBody: body.htmlBody,
       subject: subjectForSigner(
         `Your code for "${context.envelope.title}"`,
@@ -2137,8 +2144,24 @@ export async function getSigningPayloadForToken(
     context.signers.map((signer) => [signer.id, signer] as const),
   );
 
+  // A prefilled field is on the page for everyone and is no one's task.
+  const prefilledFields = context.fields
+    .filter((field) => field.type === "prefilled" && field.value)
+    .map((field) => ({
+      height: field.height,
+      id: field.id,
+      page: field.page,
+      value: field.value!,
+      width: field.width,
+      x: field.x,
+      y: field.y,
+    }));
+
   const currentSignerFields = context.fields
-    .filter((field) => field.signerId === context.signer.id)
+    .filter(
+      (field) =>
+        field.signerId === context.signer.id && field.type !== "prefilled",
+    )
     .map((field) => ({
       dateFormat: field.dateFormat,
       groupId: field.groupId,
@@ -2197,6 +2220,7 @@ export async function getSigningPayloadForToken(
     fieldFitUrl: getSigningFieldFitUrl(token),
     consentedAt: checkState.consentedAt,
     currentSignerFields,
+    prefilledFields,
     disclosure: {
       atFinish: disclosure.atFinish,
       sections: disclosure.sections,
@@ -2484,7 +2508,10 @@ function buildSignerSubmission(
     (
       field,
     ): field is ReturnType<typeof fieldRecordSchema.parse> & { id: string } =>
-      field.signerId === currentSignerId && typeof field.id === "string",
+      field.signerId === currentSignerId &&
+      typeof field.id === "string" &&
+      // The sender gave its value; nothing the signer sends changes it.
+      field.type !== "prefilled",
   );
 
   // An approver has no fields: saving fields and sending both refuse one
@@ -3150,7 +3177,7 @@ async function submitSigningOnce(
         try {
           const delivery = await emailService.send(
             buildSigningInvitationEmail({
-              branding: await getBranding(),
+              branding: await getOwnerBranding(context.envelope.userId),
               envelopeTitle: context.envelope.title,
               expiresAt: nextSignerDeadline,
               role: nextSignerDelivery.role,
@@ -3231,7 +3258,9 @@ async function submitSigningOnce(
 
     // The seal's key and the install's name, read before the transaction:
     // sealing inside it then needs no second connection from the pool.
-    const seal = await loadInstallSealer();
+    const seal = await loadInstallSealer(
+      await getOwnerBranding(context.envelope.userId),
+    );
     // Set once this submission may have stored the final files.
     let finalArtifactsStored = false;
     let finalArtifacts: Awaited<ReturnType<typeof finalizeEnvelope>>;
@@ -3666,7 +3695,9 @@ async function declineSigningOnce(
   const storedCertificateKeys: string[] = [];
   // The seal's key and the install's name, read before the transaction:
   // sealing inside it then needs no second connection from the pool.
-  const seal = await loadInstallSealer();
+  const seal = await loadInstallSealer(
+    await getOwnerBranding(context.envelope.userId),
+  );
 
   await withTransaction(async (tx) => {
     await lockSentEnvelope(context.envelope.id, tx);
@@ -3875,7 +3906,7 @@ async function declineSigningOnce(
   try {
     const delivery = await emailService.send(
       buildDeclineNotificationEmail({
-        branding: await getBranding(),
+        branding: await getOwnerBranding(context.envelope.userId),
         declineReason,
         envelopeId: context.envelope.id,
         envelopeTitle: context.envelope.title,

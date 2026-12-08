@@ -7,9 +7,9 @@ import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
 import { drainWebhookDeliveries } from "@/lib/webhooks/deliver";
 
 // Sends webhook deliveries that are due for another try. Vercel's cron
-// calls this once a day (see vercel.json), which is as often as Hobby
-// allows; on Pro it can be every few minutes. Most tries never wait for
-// it: they go out right after the change, or with the next request.
+// calls this every five minutes (see vercel.json), which needs Vercel Pro:
+// Hobby allows one call a day. Most tries never wait for it: they go out
+// right after the change, or with the next request.
 //
 // It takes the same secret as the cleanup job. With none configured, an
 // anonymous caller may run it once a minute and learns nothing: it only

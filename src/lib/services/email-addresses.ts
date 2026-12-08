@@ -62,6 +62,25 @@ function cleanDisplayName(value: string | null): string {
   return cleaned || SIGNUDOC_NAME;
 }
 
+/**
+ * The sender address under another display name: "Alpha Press
+ * <sign@acme.com>" from "Acme <sign@acme.com>". The address, and so the
+ * domain the mail is sent from, stays the install's. No name, no change.
+ */
+export function withSenderName(
+  senderAddress: string,
+  name: string | null | undefined,
+): string {
+  if (!name?.trim()) {
+    return senderAddress;
+  }
+
+  const match = /<([^<>]+)>\s*$/.exec(senderAddress);
+  const address = (match?.[1] ?? senderAddress).trim();
+
+  return `${cleanDisplayName(name)} <${address}>`;
+}
+
 function hasDisplayName(value: string): boolean {
   return /<[^<>]+>\s*$/.test(value);
 }

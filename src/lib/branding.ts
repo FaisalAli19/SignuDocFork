@@ -37,6 +37,13 @@ export type Branding = {
   brandColor: string | null;
   /** Where "Contact" should point: a page on this site, or null. */
   contactUrl: string | null;
+  /**
+   * Who emails about an envelope come from, when the account that owns it
+   * has a name of its own: that name over the install's address, with
+   * replies going to the account. Null sends as the install. Never given
+   * to a page: see publicBranding.
+   */
+  emailSender: { name: string; replyTo: string | null } | null;
   hosted: boolean;
   /**
    * The install's logo, as a path on this site, or null when it has none.
@@ -58,6 +65,7 @@ export type Branding = {
 export const HOSTED_BRANDING: Branding = {
   brandColor: null,
   contactUrl: "/contact",
+  emailSender: null,
   hosted: true,
   logoUrl: null,
   organizationName: null,
@@ -68,7 +76,22 @@ export const HOSTED_BRANDING: Branding = {
   termsUrl: "/terms",
 };
 
-export function buildBranding(settings: ResolvedSettings): Branding {
+/**
+ * An account's own name, logo and color, laid over the install's on that
+ * account's envelopes. A null value keeps the install's.
+ */
+export type AccountBrandingOverride = {
+  brandColor: string | null;
+  displayName: string | null;
+  logoUrl: string | null;
+  /** Where replies to emails about the account's envelopes go. */
+  replyTo?: string | null;
+};
+
+export function buildBranding(
+  settings: ResolvedSettings,
+  account: AccountBrandingOverride | null = null,
+): Branding {
   const signupAvailable =
     settings.signupMode === "open" ||
     (settings.signupMode === "domains" &&
@@ -82,21 +105,85 @@ export function buildBranding(settings: ResolvedSettings): Branding {
     };
   }
 
-  const organizationName = settings.organizationName?.trim() || null;
+  const installName = settings.organizationName?.trim() || null;
+  const requestedName = account?.displayName?.trim() || null;
+  // A name the install (or SignuDoc) goes by is never an account's, even
+  // one saved before the install took it.
+  const accountName =
+    requestedName && !isReservedDisplayName(requestedName, installName)
+      ? requestedName
+      : null;
+  const organizationName = accountName ?? installName;
+  const installLogoUrl =
+    settings.logoVersion === null
+      ? null
+      : buildBrandLogoPath(settings.logoVersion);
 
   return {
-    brandColor: normalizeBrandColor(settings.brandColor),
+    brandColor:
+      normalizeBrandColor(account?.brandColor) ??
+      normalizeBrandColor(settings.brandColor),
     contactUrl: null,
+    emailSender: accountName
+      ? { name: accountName, replyTo: account?.replyTo?.trim() || null }
+      : null,
     hosted: false,
-    logoUrl:
-      settings.logoVersion === null
-        ? null
-        : buildBrandLogoPath(settings.logoVersion),
+    logoUrl: account?.logoUrl ?? installLogoUrl,
     organizationName,
     privacyUrl: settings.privacyUrl,
     productName: organizationName ?? SIGNUDOC_NAME,
     signupAvailable,
     supportAddress: settings.supportAddress,
     termsUrl: settings.termsUrl,
+  };
+}
+
+function foldName(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Whether an account's name is one the install itself goes by: its own
+ * name, or SignuDoc's. Case, spacing and compatibility forms are ignored.
+ */
+export function isReservedDisplayName(
+  name: string,
+  installName: string | null,
+): boolean {
+  const folded = foldName(name);
+
+  return (
+    folded === foldName(SIGNUDOC_NAME) ||
+    (installName !== null && folded === foldName(installName))
+  );
+}
+
+/** Branding as a page may have it: without the account's email address. */
+export function publicBranding(branding: Branding): Branding {
+  return branding.emailSender ? { ...branding, emailSender: null } : branding;
+}
+
+/**
+ * The From name and Reply-To for an email about an envelope whose owner has
+ * a name of its own, to spread into the message. Nothing otherwise, so the
+ * install's sender and support address are used as before.
+ */
+export function accountSenderFields(branding: Branding): {
+  fromName?: string;
+  replyTo?: string;
+} {
+  if (!branding.emailSender) {
+    return {};
+  }
+
+  return {
+    fromName: branding.emailSender.name,
+    ...(branding.emailSender.replyTo
+      ? { replyTo: branding.emailSender.replyTo }
+      : {}),
   };
 }

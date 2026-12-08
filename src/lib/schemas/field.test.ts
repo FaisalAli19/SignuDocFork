@@ -145,3 +145,49 @@ test("dropdown choices accept 80-code-point emoji strings and refuse lone surrog
     );
   }
 });
+
+test("prefilled without prefillKey is rejected", () => {
+  assert.equal(
+    fieldPlacementSchema.safeParse({ ...placement, type: "prefilled" }).success,
+    false,
+  );
+});
+
+test('prefillKey "Book Title" is rejected; "book_title" accepted', () => {
+  const parse = (prefillKey: string) =>
+    fieldPlacementSchema.safeParse({
+      ...placement,
+      prefillKey,
+      type: "prefilled",
+    }).success;
+
+  assert.equal(parse("Book Title"), false);
+  assert.equal(parse("x".repeat(41)), false);
+  assert.equal(parse("book_title"), true);
+});
+
+test("prefillKey on a text field is rejected", () => {
+  assert.equal(
+    fieldPlacementSchema.safeParse({
+      ...placement,
+      prefillKey: "book_title",
+      type: "text",
+    }).success,
+    false,
+  );
+});
+
+test("prefillValue on a text placement is rejected; on prefilled accepted up to 500 characters", () => {
+  const parse = (type: "prefilled" | "text", prefillValue: string) =>
+    fieldPlacementSchema.safeParse({
+      ...placement,
+      ...(type === "prefilled" ? { prefillKey: "book_title" } : {}),
+      prefillValue,
+      type,
+    }).success;
+
+  assert.equal(parse("text", "The Long Road"), false);
+  assert.equal(parse("prefilled", "The Long Road"), true);
+  assert.equal(parse("prefilled", "a".repeat(500)), true);
+  assert.equal(parse("prefilled", "a".repeat(501)), false);
+});

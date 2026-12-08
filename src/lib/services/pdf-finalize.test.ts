@@ -2134,3 +2134,39 @@ test("a Part 11 signature touched directly above and below places its manifestat
   assert.ok(joined.includes("2026-11-22 14:30:00 UTC"), joined);
   assert.ok(joined.includes("Meaning: Review"), joined);
 });
+
+test("prefilled value is drawn once in the sealed PDF", async () => {
+  const fixture = await makeFixture();
+  const bookTitle = "Ogród nocą – The Night Garden";
+  const prefilled: FieldRecord = {
+    createdAt: 1_800_000_000,
+    envelopeId: fixture.envelope.id,
+    height: 0.03,
+    id: "prefilled-1",
+    page: 1,
+    prefillKey: "book_title",
+    required: true,
+    signerId: "signer-1",
+    type: "prefilled",
+    updatedAt: 1_800_000_000,
+    value: bookTitle,
+    width: 0.5,
+    x: 0.1,
+    y: 0.6,
+  };
+  const pdfBytes = await renderFinalizedEnvelopePdf(
+    {
+      auditEvents: fixture.auditEvents,
+      completedAt: fixture.envelope.completedAt!,
+      envelope: fixture.envelope,
+      fields: [...fixture.fields, prefilled],
+      signers: fixture.signers,
+      pages: [],
+      sourcePdfKey: fixture.envelope.sourcePdfKey,
+    },
+    { seal: saveUnsealed, storageService: fixture.storageService },
+  );
+  const text = (await extractText(pdfBytes)).replace(/\s+/g, " ");
+
+  assert.equal(text.split(bookTitle).length - 1, 1);
+});

@@ -28,6 +28,7 @@ import {
   flattenFormUnlessSigned,
   loadSourceDocument,
 } from "./pdf-signed-source.ts";
+import { type Branding } from "../branding.ts";
 import { getBranding } from "../settings.ts";
 import {
   finishSignerSignedPdf,
@@ -77,12 +78,21 @@ const defaultSealer: PdfSealer = (pdfDocument, purpose) =>
  * connection, so a caller can seal while it holds one in a transaction
  * without waiting on a pool that its own concurrent requests have filled.
  */
-export async function loadInstallSealer(): Promise<PdfSealer> {
+export async function loadInstallSealer(
+  ownerBranding?: Branding,
+): Promise<PdfSealer> {
   const identity = await getSealIdentity();
+  // The seal is the install's: its name signs it. The envelope owner's own
+  // name, when it has one, is only mentioned in the reason.
   const branding = await getBranding();
+  const senderName = ownerBranding?.emailSender?.name ?? null;
 
   return (pdfDocument, purpose) =>
-    saveInstallSealedPdf(pdfDocument, purpose, { branding, identity });
+    saveInstallSealedPdf(pdfDocument, purpose, {
+      branding,
+      identity,
+      senderName,
+    });
 }
 
 const CERTIFICATE_FINGERPRINT_VERSION = 1;
@@ -585,6 +595,11 @@ export async function findTypedValueTooLongForField(
 }
 
 export function shouldStampField(field: FieldRecord): boolean {
+  // The sender's value, there from the start rather than submitted.
+  if (field.type === "prefilled") {
+    return Boolean(field.value?.trim());
+  }
+
   if (field.type === "checkbox" || field.type === "radio") {
     return typeof field.checked === "boolean";
   }
@@ -829,7 +844,8 @@ async function drawFieldValue(
     case "name":
     case "text":
     case "number":
-    case "dropdown": {
+    case "dropdown":
+    case "prefilled": {
       const textValue = field.value?.trim();
 
       if (!textValue) {

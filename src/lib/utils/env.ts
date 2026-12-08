@@ -297,6 +297,9 @@ export function getEnv(env: EnvSource = process.env) {
       // Vercel sends this as a bearer token on cron calls when it is set.
       cronSecret: readEnv(env, "CRON_SECRET"),
       retentionJobSecret: readEnv(env, "RETENTION_JOB_SECRET"),
+      // Lets one outside system make accounts (/api/operator). Unset, that
+      // endpoint does not exist.
+      operatorApiSecret: readEnv(env, "OPERATOR_API_SECRET"),
     },
     setup: {
       token: readEnv(env, "SETUP_TOKEN"),

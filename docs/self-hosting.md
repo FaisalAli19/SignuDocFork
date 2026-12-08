@@ -131,6 +131,7 @@ A deployment made with the button needs no environment variables. These are ther
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `SETUP_TOKEN`                                       | A secret the setup page asks for. See [Lock down a new install](#lock-down-a-new-install).                                                                                                             |
 | `CRON_SECRET`                                       | Closes the daily cleanup route to everyone but Vercel's own cron call. See [Daily cleanup](#daily-cleanup).                                                                                            |
+| `OPERATOR_API_SECRET`                               | Lets one outside system make accounts on this install, each with its own API key and webhook. Unset, that endpoint does not exist. See [Operator provisioning](#operator-provisioning).                |
 | `BOTID`                                             | `1` turns on Vercel BotID for sign-in, sign-up and setup. See [Bot protection](#bot-protection).                                                                                                       |
 | `RESEND_FROM_EMAIL`, `SUPPORT_EMAIL`                | Fix the sender and support addresses from the environment instead of in Settings.                                                                                                                      |
 | `BETTER_AUTH_SECRET`                                | Your own secret for signing sessions. Without it one is derived from the database password, so changing that password signs everyone out.                                                              |
@@ -184,7 +185,28 @@ Another app can create and send envelopes through the [SignuDoc API](api.md). An
 
 ### Webhooks
 
-An administrator can add webhook endpoints under Settings, Organization, Webhooks, so another app hears when an envelope is sent, viewed, signed, completed, declined, voided or expires. Deliveries are signed, retried for about two and a half days, and listed in a delivery log. Adding, changing and removing endpoints is in the site audit trail. Retries that are due are sent by the next request that changes an envelope, the next API call, or a daily cron job on `/api/internal/webhooks`, which takes the same `CRON_SECRET` as the daily cleanup. See [Webhooks](api.md#webhooks).
+An administrator can add webhook endpoints under Settings, Organization, Webhooks, so another app hears when an envelope is sent, viewed, signed, completed, declined, voided or expires. Deliveries are signed, retried for about two and a half days, and listed in a delivery log. Adding, changing and removing endpoints is in the site audit trail. Retries that are due are sent by the next request that changes an envelope, the next API call, or a cron job on `/api/internal/webhooks` every five minutes, which takes the same `CRON_SECRET` as the daily cleanup. See [Webhooks](api.md#webhooks).
+
+That five-minute schedule in `vercel.json` needs Vercel Pro: Hobby runs a cron job at most once a day and refuses to deploy a project that asks for more. On Hobby, change its `schedule` back to a daily one, such as `30 9 * * *`; deliveries then still go out with the next change or API call. Away from Vercel, see [Running on Coolify](coolify.md) for the schedules.
+
+### Operator provisioning
+
+An install can be run for others by one outside system, the operator: a platform whose customers each send documents from their own account here. With `OPERATOR_API_SECRET` set (a long random value, such as `openssl rand -hex 32`), the operator makes an account in one call:
+
+```
+POST /api/operator/accounts
+Authorization: Bearer <OPERATOR_API_SECRET>
+
+{ "name": "Pat Publisher", "email": "pat@example.com",
+  "webhookUrl": "https://platform.example/hooks/signudoc",
+  "displayName": "Pat Press", "brandColor": "#1a73e8" }
+```
+
+The answer (201) is `{ accountId, created, apiKey, webhookEndpointId, webhookSecret }`. The account is verified and never an administrator, whatever the sign-up setting, so sign-up can stay closed. A new account's owner is emailed a link to choose their password, which works for 7 days. The key, named "Operator", acts as that account alone; the endpoint, described "Operator", gets every event for that account's envelopes. `displayName` and `brandColor` are optional and set the account's own branding; a logo is uploaded by the account in Settings. `webhookUrl` must be `https`.
+
+Calling again with the same email returns the same account (`created: false`) with a new key and endpoint, and the operator's earlier key and endpoint stop working. `POST /api/operator/accounts/{accountId}/rotate`, with an optional `{ "webhookUrl" }`, does the same for an account by its id. The operator only ever gets credentials for accounts it made itself: an email that already has an account made any other way (by signing up, or by an administrator) is refused (409), and rotate answers 404 for such an account.
+
+Without the secret the endpoint answers 404. A wrong secret gets 401, and calls from one address are limited to 60 every 10 minutes. Each call is in the site audit trail. Keys and endpoints the account makes for itself are left alone.
 
 ### Embedded signing
 
@@ -363,6 +385,8 @@ It is opt-in for now because it has not yet been proven against a live Vercel de
 `HOSTED_MODE=1` runs SignuDoc as a public service under its own name: the landing page at `/`, the built-in terms, privacy, contact and accessibility pages, and sign-up open to anyone. Leave it unset for an install that belongs to one organization.
 
 ## Self-hosting somewhere else
+
+For Coolify (or any Docker host with a scheduler), see [Running on Coolify](coolify.md).
 
 SignuDoc is a regular Next.js app and runs anywhere Node.js 24 and Postgres do:
 

@@ -54,6 +54,7 @@ type ReviewFieldSummaryLabel =
   | "Date"
   | "Initials"
   | "Name"
+  | "Sender fills"
   | "Signature"
   | "Text";
 

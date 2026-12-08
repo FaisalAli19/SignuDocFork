@@ -1,9 +1,14 @@
 // Restores a SignuDoc install from the daily backup (src/lib/backup.ts) into
-// a new, empty database and Blob store. See docs/backup-and-restore.md.
+// a new, empty database and Blob store or S3 bucket. See
+// docs/backup-and-restore.md.
 //
 //   DATABASE_URL=postgres://...            the new, empty database
 //   BLOB_READ_WRITE_TOKEN=vercel_blob_rw_  the new install's Blob store
 //   BACKUP_BLOB_READ_WRITE_TOKEN=...       the backup store
+//
+// Or, on S3-compatible storage, with the S3_* credentials set:
+//   S3_BUCKET=...                          the new install's bucket
+//   BACKUP_S3_BUCKET=...                   the backup bucket
 //
 //   npm run restore-backup -- --list            list the database backups
 //   npm run restore-backup                      restore the newest one, and the files
@@ -18,12 +23,14 @@
 import pg from "pg";
 
 import {
+  type BackupStore,
   createVercelBlobStore,
   DATABASE_PREFIX,
   findLatestDatabaseBackup,
   restoreDatabase,
   restoreFiles,
 } from "../src/lib/backup.ts";
+import { createS3BackupStore } from "../src/lib/backup-s3.ts";
 import { runMigrations } from "../db/migrate.mjs";
 
 function readArgument(name: string): string | null {
@@ -43,10 +50,35 @@ function requireVariable(name: string): string {
   return value;
 }
 
+function openBackupStore(): BackupStore {
+  const bucket = process.env.BACKUP_S3_BUCKET?.trim();
+
+  return bucket
+    ? createS3BackupStore(bucket)
+    : createVercelBlobStore(requireVariable("BACKUP_BLOB_READ_WRITE_TOKEN"));
+}
+
+function openAppStore(): BackupStore {
+  const bucket = process.env.BACKUP_S3_BUCKET?.trim();
+
+  if (process.env.STORAGE_DRIVER?.trim().toLowerCase() === "s3") {
+    const appBucket = requireVariable("S3_BUCKET");
+
+    if (appBucket === bucket) {
+      console.error(
+        "S3_BUCKET and BACKUP_S3_BUCKET must be different buckets.",
+      );
+      process.exit(1);
+    }
+
+    return createS3BackupStore(appBucket);
+  }
+
+  return createVercelBlobStore(requireVariable("BLOB_READ_WRITE_TOKEN"));
+}
+
 async function main() {
-  const backupStore = createVercelBlobStore(
-    requireVariable("BACKUP_BLOB_READ_WRITE_TOKEN"),
-  );
+  const backupStore = openBackupStore();
 
   if (process.argv.includes("--list")) {
     let cursor: string | undefined;
@@ -74,9 +106,7 @@ async function main() {
     process.exit(1);
   }
 
-  const appStore = skipFiles
-    ? null
-    : createVercelBlobStore(requireVariable("BLOB_READ_WRITE_TOKEN"));
+  const appStore = skipFiles ? null : openAppStore();
 
   if (!filesOnly) {
     const connectionString = requireVariable("DATABASE_URL");

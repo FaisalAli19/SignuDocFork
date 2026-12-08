@@ -4,7 +4,8 @@ import { connection } from "next/server";
 
 import { BrandingProvider } from "@/components/layout/branding-provider";
 import { getInstallMetadata } from "@/lib/install";
-import { getBranding } from "@/lib/settings";
+import { brandingForSigningToken } from "@/lib/account-branding";
+import { publicBranding } from "@/lib/branding";
 
 export async function generateMetadata(): Promise<Metadata> {
   await connection();
@@ -16,13 +17,20 @@ export async function generateMetadata(): Promise<Metadata> {
 // document, as the emailed ones do.
 export default async function EmbeddedSigningLayout({
   children,
+  params,
 }: Readonly<{
   children: ReactNode;
+  params: Promise<{ token: string }>;
 }>) {
   await connection();
 
+  // The branding of the account that sent it, over the install's.
+  const { token } = await params;
+
   return (
-    <BrandingProvider branding={await getBranding()}>
+    <BrandingProvider
+      branding={publicBranding(await brandingForSigningToken(token))}
+    >
       {children}
     </BrandingProvider>
   );

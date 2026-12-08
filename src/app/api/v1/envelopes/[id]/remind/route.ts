@@ -15,6 +15,13 @@ export async function POST(request: Request, context: Context) {
     "write",
     "api_envelope_remind_failure",
     async ({ actor }) => {
+      // Someone else's envelope is not found, before anything else is
+      // checked: an install without email would otherwise answer 503 for
+      // an envelope this key cannot see.
+      if (!(await getApiEnvelope(actor.userId, id))) {
+        return apiError(404, "not_found", "Envelope not found.");
+      }
+
       await sendManualEnvelopeNudge(actor.userId, id, {
         ipAddress: actor.ipAddress,
         senderEmail: actor.email,

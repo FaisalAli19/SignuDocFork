@@ -1,6 +1,9 @@
+import { AccountBrandingPanel } from "@/components/settings/account-branding-panel";
+import { ApiKeysPanel } from "@/components/settings/api-keys-panel";
 import { OrganizationSettings } from "@/components/settings/organization-settings";
 import { SettingsShell } from "@/components/settings/settings-shell";
 import { UpdatesPanel } from "@/components/settings/updates-panel";
+import { WebhooksPanel } from "@/components/settings/webhooks-panel";
 import { isAdminUser } from "@/lib/auth/admin";
 import { accountClosureBlock } from "@/lib/account";
 import { getAuthSession } from "@/lib/auth/server";
@@ -48,6 +51,21 @@ export default async function SettingsPage() {
             resolveSettings(await readStoredSettings()),
           )}
         />
+      ) : null}
+      {session && !settings.hosted ? (
+        // Every account, administrators included: it is shown on the
+        // account's own envelopes, over the install's branding.
+        <AccountBrandingPanel />
+      ) : null}
+      {session && !isAdmin && !settings.hosted ? (
+        // Administrators manage every key, their own included, in the
+        // organization settings above.
+        <ApiKeysPanel owner="account" />
+      ) : null}
+      {session && !isAdmin && !settings.hosted ? (
+        // Administrators manage the install's endpoints in the organization
+        // settings above.
+        <WebhooksPanel owner="account" />
       ) : null}
       {isAdmin ? <UpdatesPanel initialStatus={getUpdateStatus(null)} /> : null}
     </div>

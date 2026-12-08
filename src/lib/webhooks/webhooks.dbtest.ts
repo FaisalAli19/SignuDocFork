@@ -32,6 +32,8 @@ import {
 import {
   createWebhookEndpoint,
   deleteWebhookEndpoint,
+  getWebhookEndpoint,
+  listWebhookEndpoints,
   rotateWebhookSecret,
   updateWebhookEndpoint,
   WebhookEndpointError,
@@ -39,6 +41,7 @@ import {
 import {
   deleteOldWebhookDeliveries,
   listApiWebhookDeliveries,
+  listEndpointDeliveries,
   resendWebhookDelivery,
 } from "./log.ts";
 import type { WebhookEventType } from "./events.ts";
@@ -1484,4 +1487,230 @@ test("multi-signer webhook export isolates parties and erasure cleans up orphane
     ).rowCount,
     1,
   );
+});
+
+// Endpoints an account owns: they get that account's envelopes only, and
+// only that account can see or change them.
+
+async function createAccount(): Promise<ApiActor> {
+  const userId = randomUUID();
+  const email = `${userId}@example.test`;
+
+  createdUsers.push(userId);
+  await database.query(
+    `
+      insert into public."user" (id, name, email, role, "emailVerified")
+      values ($1, 'Press Account', $2, 'user', true)
+    `,
+    [userId, email],
+  );
+
+  const { summary } = await createApiKey(
+    { email, userId },
+    { expiresInDays: null, name: "Press app", scope: "write" },
+    database,
+  );
+
+  return {
+    apiKeyId: summary.id,
+    email,
+    ipAddress: null,
+    name: "Press Account",
+    userAgent: null,
+    userId,
+  };
+}
+
+async function addOwnedEndpoint(owner: ApiActor) {
+  return createWebhookEndpoint(
+    owner,
+    {
+      description: "Press",
+      events: ["envelope.sent", "envelope.voided"],
+      ownerUserId: owner.userId,
+      url: receiverUrl,
+    },
+    { database, env },
+  );
+}
+
+async function envelopeIdsFor(endpointId: string) {
+  return (
+    await database.query<{ envelopeId: string }>(
+      `
+        select envelope_id as "envelopeId" from webhook_deliveries
+        where endpoint_id = $1 order by created_at, id
+      `,
+      [endpointId],
+    )
+  ).rows.map((row) => row.envelopeId);
+}
+
+test("owned endpoint receives only its owner's events", async () => {
+  const a = await createAccount();
+  const b = await createAccount();
+  const { endpoint } = await addOwnedEndpoint(a);
+  const mine = await createEnvelope(a);
+
+  await createEnvelope(b);
+
+  assert.deepEqual(await envelopeIdsFor(endpoint.id), [mine.id]);
+});
+
+test("install-wide endpoint still receives every event", async () => {
+  const admin = await createAdmin();
+  const a = await createAccount();
+  const b = await createAccount();
+  const { endpoint } = await addEndpoint(admin);
+  const first = await createEnvelope(a);
+  const second = await createEnvelope(b);
+
+  assert.deepEqual(
+    (await envelopeIdsFor(endpoint.id)).sort(),
+    [first.id, second.id].sort(),
+  );
+});
+
+test("account cannot read, update, rotate or delete another account's endpoint (404)", async () => {
+  const a = await createAccount();
+  const b = await createAccount();
+  const admin = await createAdmin();
+  const { endpoint } = await addOwnedEndpoint(a);
+  const notFound = (error: unknown) =>
+    error instanceof WebhookEndpointError && error.statusCode === 404;
+
+  assert.equal(await getWebhookEndpoint(endpoint.id, b.userId, database), null);
+  assert.deepEqual(await listWebhookEndpoints(b.userId, database), []);
+  await assert.rejects(
+    updateWebhookEndpoint(
+      b,
+      endpoint.id,
+      { enabled: false },
+      { database, env, ownerUserId: b.userId },
+    ),
+    notFound,
+  );
+  await assert.rejects(
+    rotateWebhookSecret(b, endpoint.id, {
+      database,
+      env,
+      ownerUserId: b.userId,
+    }),
+    notFound,
+  );
+  await assert.rejects(
+    deleteWebhookEndpoint(b, endpoint.id, database, b.userId),
+    notFound,
+  );
+  // The install-wide view does not reach an account's endpoint either.
+  assert.equal(await getWebhookEndpoint(endpoint.id, null, database), null);
+  assert.deepEqual(
+    (await listWebhookEndpoints(null, database)).map((row) => row.id),
+    [],
+  );
+  await assert.rejects(
+    deleteWebhookEndpoint(admin, endpoint.id, database, null),
+    notFound,
+  );
+  // Nor can one account act as owner for another.
+  await assert.rejects(
+    deleteWebhookEndpoint(b, endpoint.id, database, a.userId),
+    (error: unknown) =>
+      error instanceof WebhookEndpointError && error.statusCode === 403,
+  );
+
+  // Its owner still can, and the audit trail names the owner.
+  assert.equal(
+    (await getWebhookEndpoint(endpoint.id, a.userId, database))?.id,
+    endpoint.id,
+  );
+  await deleteWebhookEndpoint(a, endpoint.id, database, a.userId);
+
+  const trail = await database.query<{ metadata: { owner?: unknown } }>(
+    `
+      select metadata from system_audit_events
+      where actor_user_id = $1 and event like 'webhook_endpoint_%'
+      order by sequence
+    `,
+    [a.userId],
+  );
+
+  assert.deepEqual(
+    trail.rows.map((row) => row.metadata.owner),
+    [a.userId, a.userId],
+  );
+});
+
+test("the API delivery list with an account's view has only deliveries to its endpoints", async () => {
+  const admin = await createAdmin();
+  const a = await createAccount();
+  const b = await createAccount();
+  const { endpoint: wide } = await addEndpoint(admin);
+  const { endpoint: owned } = await addOwnedEndpoint(a);
+
+  await createEnvelope(a);
+  await createEnvelope(b);
+
+  const mine = await listApiWebhookDeliveries(
+    { limit: 100, ownerUserId: a.userId },
+    database,
+  );
+
+  assert.ok(mine);
+  assert.deepEqual(
+    mine.data.map((delivery) => delivery.endpointId),
+    [owned.id],
+  );
+  assert.deepEqual(
+    await listEndpointDeliveries(owned.id, b.userId, database),
+    [],
+  );
+  assert.equal(
+    (await listEndpointDeliveries(owned.id, a.userId, database)).length,
+    1,
+  );
+
+  // An admin key keeps the whole install's view.
+  const all = await listApiWebhookDeliveries({ limit: 100 }, database);
+
+  assert.ok(all);
+  assert.equal(
+    all.data.filter((delivery) => delivery.endpointId === wide.id).length,
+    2,
+  );
+  assert.equal(
+    all.data.filter((delivery) => delivery.endpointId === owned.id).length,
+    1,
+  );
+
+  // "Send again" is scoped the same way.
+  const delivery = mine.data[0]!;
+
+  assert.equal(
+    await resendWebhookDelivery(delivery.id, database, undefined, b.userId),
+    false,
+  );
+  assert.equal(
+    await resendWebhookDelivery(delivery.id, database, undefined, a.userId),
+    true,
+  );
+});
+
+test("per-owner cap: an account can make 10, the 11th is refused, another account can still make one", async () => {
+  const a = await createAccount();
+  const b = await createAccount();
+  const admin = await createAdmin();
+
+  for (let index = 0; index < 10; index += 1) {
+    await addOwnedEndpoint(a);
+  }
+
+  await assert.rejects(
+    addOwnedEndpoint(a),
+    (error: unknown) =>
+      error instanceof WebhookEndpointError && error.statusCode === 409,
+  );
+  await addOwnedEndpoint(b);
+  // Install-wide endpoints are counted on their own.
+  await addEndpoint(admin);
 });

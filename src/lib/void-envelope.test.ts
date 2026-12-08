@@ -134,6 +134,11 @@ function createFakeDb(input: {
       return queryResult([{ pg_advisory_xact_lock: "" }], 1);
     }
 
+    // The envelope's owner has no branding of its own.
+    if (sql.includes("public.account_branding")) {
+      return queryResult([], 0);
+    }
+
     if (sql.toLowerCase().includes("app_settings")) {
       return queryResult([
         {

@@ -757,6 +757,21 @@ async function sendOneRow(
  * and a failure on one row does not roll back the others. Confirming again
  * with the same batch key returns the stored results.
  */
+// A CSV names people, not the values a sender fills in, so a template
+// with prefilled fields is sent one at a time.
+function hasPrefilledFields(fields: unknown): boolean {
+  return (
+    Array.isArray(fields) &&
+    fields.some(
+      (field: unknown) =>
+        typeof field === "object" &&
+        field !== null &&
+        "type" in field &&
+        field.type === "prefilled",
+    )
+  );
+}
+
 export async function bulkSendFromTemplate(
   userId: string,
   templateId: string,
@@ -779,6 +794,9 @@ export async function bulkSendFromTemplate(
   const part11 = (await readStoredSettings(database))?.part11Mode ?? false;
   const unsendable =
     describeUnsendableTemplate(template.roles, template.fields) ??
+    (hasPrefilledFields(template.fields)
+      ? "Templates with sender-filled fields can't be bulk sent."
+      : null) ??
     (part11 ? describePart11TemplateProblem(template.roles) : null) ??
     (await describeTemplateDropdownProblem(
       template.roles,

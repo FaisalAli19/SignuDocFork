@@ -123,6 +123,7 @@ async function createContext(idempotencyKey: string) {
       userId: id,
     },
     apiKey: {
+      actsForOrganization: true,
       id: summary.id,
       name: summary.name,
       scope: summary.scope,

@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     request,
     "read",
     "api_webhook_deliveries_failure",
-    async () => {
+    async ({ actor, apiKey }) => {
       const url = new URL(request.url);
       const query = querySchema.safeParse({
         cursor: url.searchParams.get("cursor") ?? undefined,
@@ -47,7 +47,13 @@ export async function GET(request: Request) {
         return apiError(400, "invalid_request", describeZodError(query.error));
       }
 
-      const page = await listApiWebhookDeliveries(query.data);
+      // A key that acts for the organization reads the whole install's
+      // deliveries. Any other key reads only those to its own account's
+      // endpoints: install-wide endpoints carry every account's envelopes.
+      const page = await listApiWebhookDeliveries({
+        ...query.data,
+        ownerUserId: apiKey.actsForOrganization ? undefined : actor.userId,
+      });
 
       if (!page) {
         return apiError(

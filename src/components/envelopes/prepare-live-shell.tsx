@@ -5,6 +5,7 @@ import {
   CaseSensitiveIcon,
   CircleDotIcon,
   HashIcon,
+  LockKeyholeIcon,
   MessageCircleQuestionMarkIcon,
   SignatureIcon,
   SquareCheckIcon,
@@ -54,6 +55,7 @@ import {
   type FieldPlacement,
   type ReplaceFieldsResponse,
 } from "@/lib/schemas/field";
+import { PrefilledFieldSettings } from "@/components/envelopes/prefilled-field-settings";
 import { CanvasShell } from "@/components/layout/canvas-shell";
 import { Button } from "@/components/ui/button";
 import {
@@ -101,6 +103,8 @@ type PrepareField = FieldPlacement & {
 
 type LiveFieldSource = Array<{
   dateFormat?: DateFormat;
+  prefillKey?: string;
+  prefillValue?: string;
   groupId?: string;
   height: number;
   id: string;
@@ -158,6 +162,8 @@ type FieldEditorProps = {
   onSetDateFormat: (dateFormat: DateFormat) => void;
   onSetLabel: (label: string | undefined) => void;
   onSetOptions: (options: string[]) => void;
+  onSetPrefillKey: (prefillKey: string) => void;
+  onSetPrefillValue: (prefillValue: string | undefined) => void;
   onSetRequired: (required: boolean) => void;
   onSignerChange: (signerId: string) => void;
   signers: readonly PrepareShellSigner[];
@@ -218,6 +224,16 @@ const fieldTools: readonly FieldTool[] = [
     minWidth: 0.006,
     placeholderLabel: "Text",
     type: "text",
+  },
+  {
+    defaultHeight: 0.045,
+    defaultWidth: 0.25,
+    id: "prefilled",
+    label: "Sender fills",
+    minHeight: 0.0045,
+    minWidth: 0.006,
+    placeholderLabel: "Sender fills",
+    type: "prefilled",
   },
   {
     defaultHeight: 0.023,
@@ -335,6 +351,14 @@ function buildLiveFields(
     label: field.label,
     options: field.options ? [...field.options] : undefined,
     page: field.page,
+    prefillKey: field.prefillKey,
+    // A saved field holds the sender's value as its value.
+    prefillValue:
+      field.type === "prefilled"
+        ? "value" in field
+          ? (field.value ?? undefined)
+          : field.prefillValue
+        : undefined,
     required: field.required,
     signerId: field.signerId,
     type: field.type,
@@ -391,6 +415,8 @@ function buildFieldRequest(fields: readonly PrepareField[]) {
       label: field.label,
       options: field.type === "dropdown" ? (field.options ?? []) : undefined,
       page: field.page,
+      prefillKey: field.type === "prefilled" ? field.prefillKey : undefined,
+      prefillValue: field.type === "prefilled" ? field.prefillValue : undefined,
       required: field.required,
       signerId: field.signerId,
       type: field.type,
@@ -609,6 +635,10 @@ function PrepareLiveShellContent({
           updateField(selectedField.id, { label }, setFields),
         onSetOptions: (options: string[]) =>
           updateField(selectedField.id, { options }, setFields),
+        onSetPrefillKey: (prefillKey: string) =>
+          updateField(selectedField.id, { prefillKey }, setFields),
+        onSetPrefillValue: (prefillValue: string | undefined) =>
+          updateField(selectedField.id, { prefillValue }, setFields),
         onSetRequired: (required: boolean) =>
           setFieldRequired(selectedField.id, required, setFields),
         onSignerChange: (signerId: string) => {
@@ -1298,11 +1328,14 @@ function PrepareLiveShellContent({
                           isSelected={selectedField?.id === field.id}
                           key={field.id}
                           label={
-                            field.type === "radio" && field.label
-                              ? `Radio button: ${field.label}`
-                              : field.type === "date" && field.dateFormat
-                                ? dateFormatLabels[field.dateFormat]
-                                : getFieldTool(field.type).placeholderLabel
+                            field.type === "prefilled"
+                              ? (field.prefillValue ??
+                                `{${field.prefillKey ?? ""}}`)
+                              : field.type === "radio" && field.label
+                                ? `Radio button: ${field.label}`
+                                : field.type === "date" && field.dateFormat
+                                  ? dateFormatLabels[field.dateFormat]
+                                  : getFieldTool(field.type).placeholderLabel
                           }
                           onInteractionChange={setIsFieldInteracting}
                           onMove={(deltaX, deltaY) =>
@@ -1427,6 +1460,7 @@ const fieldToolIcons: Record<FieldToolId, LucideIcon> = {
   initials: CaseSensitiveIcon,
   name: UserRoundIcon,
   number: HashIcon,
+  prefilled: LockKeyholeIcon,
   radio: CircleDotIcon,
   signature: SignatureIcon,
   text: TypeIcon,
@@ -1792,6 +1826,8 @@ function FieldEditor({
   onAddRadioButton,
   onDelete,
   onSetDateFormat,
+  onSetPrefillKey,
+  onSetPrefillValue,
   onSetLabel,
   onSetOptions,
   onSetRequired,
@@ -1943,6 +1979,15 @@ function FieldEditor({
           </div>
         ) : null}
 
+        {field.type === "prefilled" ? (
+          <PrefilledFieldSettings
+            editorId={editorId}
+            field={field}
+            onSetPrefillKey={onSetPrefillKey}
+            onSetPrefillValue={onSetPrefillValue}
+          />
+        ) : null}
+
         {field.type === "date" ? (
           <div>
             <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
@@ -2060,6 +2105,11 @@ function placeField(
     label: tool.type === "radio" ? "Option 1" : undefined,
     options: tool.type === "dropdown" ? [] : undefined,
     page: activePage,
+    // A key it can be filled in by; the sender renames it.
+    prefillKey:
+      tool.type === "prefilled"
+        ? `value_${String(fieldCounterRef.current)}`
+        : undefined,
     // Text, number and checkbox fields start optional; a dropdown or a
     // group of radio buttons is usually a question that needs an answer.
     required:
@@ -2124,7 +2174,10 @@ function reassignField(
 
 function updateField(
   fieldId: string,
-  patch: Pick<Partial<PrepareField>, "label" | "options">,
+  patch: Pick<
+    Partial<PrepareField>,
+    "label" | "options" | "prefillKey" | "prefillValue"
+  >,
   setFields: Dispatch<SetStateAction<PrepareField[]>>,
 ) {
   setFields((currentFields) =>

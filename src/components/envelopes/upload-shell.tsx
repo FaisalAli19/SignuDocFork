@@ -272,21 +272,58 @@ function UploadShellLayout({
   );
 }
 
-// Sends the PDF straight to Vercel Blob with a signed URL from /api/uploads,
+// Sends the PDF to an S3 bucket with a presigned PUT from /api/uploads.
+async function uploadToS3(uploadKey: string, file: File) {
+  const authorization = await fetch("/api/uploads", {
+    body: JSON.stringify({ pathname: uploadKey, size: file.size }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  });
+
+  if (!authorization.ok) {
+    throw new Error("Could not start the upload.");
+  }
+
+  const { headers, method, url } = (await authorization.json()) as {
+    headers: Record<string, string>;
+    method: string;
+    url: string;
+  };
+  // The browser sets content-length from the file itself and will not take
+  // it as a header; the signed size is the file's own.
+  const sendHeaders = Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => name.toLowerCase() !== "content-length",
+    ),
+  );
+  const upload = await fetch(url, { body: file, headers: sendHeaders, method });
+
+  if (!upload.ok) {
+    throw new Error("The upload did not finish.");
+  }
+}
+
+// Sends the PDF straight to storage with a signed URL from /api/uploads,
 // then tells the app where it is. The Blob SDK is loaded only when used.
 async function createDraftFromDirectUpload(input: {
   file: File;
+  store: DirectUploadStore;
   title: string;
   uploadPrefix: string;
 }) {
-  const { uploadPresigned } = await import("@vercel/blob/client");
   const uploadKey = `${input.uploadPrefix}${crypto.randomUUID()}.pdf`;
 
-  await uploadPresigned(uploadKey, input.file, {
-    access: "private",
-    contentType: "application/pdf",
-    handleUploadUrl: "/api/uploads",
-  });
+  if (input.store === "s3") {
+    await uploadToS3(uploadKey, input.file);
+  } else {
+    const { uploadPresigned } = await import("@vercel/blob/client");
+
+    await uploadPresigned(uploadKey, input.file, {
+      access: "private",
+      contentType: "application/pdf",
+      handleUploadUrl: "/api/uploads",
+    });
+  }
 
   return fetch("/api/envelopes", {
     body: JSON.stringify({
@@ -311,15 +348,22 @@ async function createDraftFromForm(input: { file: File; title: string }) {
   });
 }
 
+type DirectUploadStore = "blob" | "s3";
+
 type UploadShellProps = {
   /**
    * Where this user's browser may upload directly, ending in a slash, or
    * null when uploads go through the app.
    */
   directUploadPrefix?: string | null;
+  /** Which store a direct upload goes to. */
+  directUploadStore?: DirectUploadStore;
 };
 
-export function UploadShell({ directUploadPrefix = null }: UploadShellProps) {
+export function UploadShell({
+  directUploadPrefix = null,
+  directUploadStore = "blob",
+}: UploadShellProps) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState<UploadSummary | null>(null);
@@ -517,6 +561,7 @@ export function UploadShell({ directUploadPrefix = null }: UploadShellProps) {
       const response = directUploadPrefix
         ? await createDraftFromDirectUpload({
             ...draftInput,
+            store: directUploadStore,
             uploadPrefix: directUploadPrefix,
           })
         : await createDraftFromForm(draftInput);

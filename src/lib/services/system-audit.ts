@@ -58,6 +58,8 @@ export const systemAuditEventTypes = [
   "team_deleted",
   "team_member_added",
   "team_member_removed",
+  "operator_account_provisioned",
+  "operator_credentials_rotated",
 ] as const;
 
 export type SystemAuditEventType = (typeof systemAuditEventTypes)[number];

@@ -16,6 +16,7 @@ export async function GET(request: Request) {
           id: template.id,
           name: template.name,
           object: "template",
+          prefilledKeys: template.prefilledKeys,
           roles: template.roleNames,
         })),
         object: "list",

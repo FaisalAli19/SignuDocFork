@@ -2,7 +2,11 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 import { frameAncestorsFor } from "@/lib/embed-origin";
-import { supportsDirectUploads } from "@/lib/services/storage/driver";
+import {
+  resolveStorageDriver,
+  s3UploadSource,
+  supportsDirectUploads,
+} from "@/lib/services/storage/driver";
 
 const DEFAULT_PERMISSIONS_POLICY = [
   "accelerometer=()",
@@ -33,10 +37,15 @@ function isVercelPreview() {
 // https://vercel.com/docs/vercel-blob/vercel-signed-urls#presigned-uploads
 const DEFAULT_BLOB_API_URL = "https://vercel.com/api/blob";
 
+// On S3 storage it sends the PDF to the bucket instead.
 function resolveBlobUploadSource() {
   try {
     if (!supportsDirectUploads()) {
       return false;
+    }
+
+    if (resolveStorageDriver() === "s3") {
+      return s3UploadSource() ?? false;
     }
   } catch {
     return false;

@@ -25,6 +25,8 @@ From then on Vercel calls `/api/internal/backup` every day at 08:00 UTC (see `ve
 - copies every file that is new or changed since the last run to `files/<same path>`. A run copies for up to four minutes; a first backup of a large install may take a few days to catch up, and each later run only copies what changed;
 - keeps the copy of a file that was deleted from the install (by the retention rules, for example) for `BACKUP_KEEP_DAYS` more days, then removes it, so the backup does not hold a document much longer than your retention rules allow.
 
+**On S3-compatible storage** (`STORAGE_DRIVER=s3`), use a second private bucket instead of a Blob store: make it with the same provider, and set `BACKUP_S3_BUCKET` to its name. It is reached with the install's own `S3_*` credentials, so give those access to both buckets. The app refuses `BACKUP_S3_BUCKET` when it is the same as `S3_BUCKET`. To restore, set `BACKUP_S3_BUCKET`, `STORAGE_DRIVER=s3`, the new install's `S3_BUCKET` and the `S3_*` credentials in place of the two Blob tokens below.
+
 To run one by hand (while cron jobs are paused, for example), call the same address with the secret: `curl -H "Authorization: Bearer $CRON_SECRET" https://<your install>/api/internal/backup`.
 
 Each run writes a `backup_finished` line to the function logs (with the counts), or `backup_failure` if it failed. With a log drain, alert on those. The app refuses a token for its own store, because that backup would not survive what it is for.

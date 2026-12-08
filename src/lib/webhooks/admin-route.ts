@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireAdminSession } from "../auth/admin.ts";
+import { requireVerifiedSenderSession } from "../auth/route-session.ts";
 import { logRouteError } from "../security/logging.ts";
 import {
   getClientIpAddress,
@@ -12,7 +13,9 @@ import { WebhookEndpointError, type WebhookActor } from "./endpoints.ts";
 
 // What every /api/admin/webhooks route shares: administrators only, not on
 // a hosted install, never cached, and known errors become plain messages.
-// The embedded signing settings use it too, with their own words.
+// The embedded signing settings use it too, with their own words. The
+// /api/account/webhooks routes share it with any verified account in
+// place of administrators only.
 
 export const noStore = { "cache-control": "private, no-store" };
 
@@ -29,11 +32,38 @@ const WEBHOOK_WORDS: AdminRouteWords = {
   hosted: "Webhooks are for self-hosted installs.",
 };
 
-export async function handleWebhookAdmin(
+type SessionCheck = typeof requireVerifiedSenderSession;
+
+export function handleWebhookAdmin(
   request: Request,
   category: string,
   run: (actor: WebhookActor) => Promise<Response>,
   words: AdminRouteWords = WEBHOOK_WORDS,
+): Promise<Response> {
+  return handleWebhookRoute(request, category, run, words, requireAdminSession);
+}
+
+/** The same, for a signed-in account managing its own endpoints. */
+export function handleWebhookAccount(
+  request: Request,
+  category: string,
+  run: (actor: WebhookActor) => Promise<Response>,
+): Promise<Response> {
+  return handleWebhookRoute(
+    request,
+    category,
+    run,
+    WEBHOOK_WORDS,
+    requireVerifiedSenderSession,
+  );
+}
+
+async function handleWebhookRoute(
+  request: Request,
+  category: string,
+  run: (actor: WebhookActor) => Promise<Response>,
+  words: AdminRouteWords,
+  checkSession: SessionCheck,
 ): Promise<Response> {
   const ipAddress = getClientIpAddress(request.headers);
   // Known once the session is checked; a failure before that (the
@@ -41,7 +71,7 @@ export async function handleWebhookAdmin(
   let userId: string | null = null;
 
   try {
-    const sessionResult = await requireAdminSession(request);
+    const sessionResult = await checkSession(request);
 
     if (sessionResult instanceof Response) {
       // A refusal is not cached either.
