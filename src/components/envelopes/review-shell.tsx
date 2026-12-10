@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { DocumentThumbnail } from "@/components/shared/document-thumbnail";
@@ -7,6 +8,7 @@ import { ShellButton } from "@/components/shared/form-shell";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusPanel } from "@/components/shared/status-panel";
 import { StepIndicator } from "@/components/shared/step-indicator";
+import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -105,6 +107,11 @@ export function ReviewShell({
   const [signatureLevel, setSignatureLevel] =
     useState<SignatureLevel>("simple");
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false);
+  // Save as template from the draft, without sending it.
+  const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false);
+  const [savedTemplateName, setSavedTemplateName] = useState<string | null>(
+    null,
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [sendPhase, setSendPhase] = useState<SendPhase>("idle");
   const [sendError, setSendError] = useState<string | null>(null);
@@ -523,6 +530,21 @@ export function ReviewShell({
           </div>
         ) : null}
 
+        {savedTemplateName ? (
+          <div
+            className="notice notice-success mt-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+            role="status"
+          >
+            <p>Saved as the template &ldquo;{savedTemplateName}&rdquo;.</p>
+            <Link
+              className="shrink-0 underline underline-offset-4"
+              href="/templates"
+            >
+              View templates
+            </Link>
+          </div>
+        ) : null}
+
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <ShellButton
             href={`/envelopes/${envelopeId}/prepare`}
@@ -530,11 +552,39 @@ export function ReviewShell({
           >
             ← Back
           </ShellButton>
+          {activeRecord.signers.length > 0 ? (
+            <ShellButton
+              disabled={sendPhase === "sending" || Boolean(notice)}
+              onClick={() => setIsSaveTemplateOpen(true)}
+              variant="secondary"
+            >
+              Save as template
+            </ShellButton>
+          ) : null}
           <ShellButton disabled={!canSend} onClick={openConfirmation}>
             Send envelope
           </ShellButton>
         </div>
       </section>
+
+      {isSaveTemplateOpen ? (
+        <SaveTemplateDialog
+          envelopeId={envelopeId}
+          initialName={activeRecord.title}
+          onCancel={() => setIsSaveTemplateOpen(false)}
+          onSaved={(templateName) => {
+            setIsSaveTemplateOpen(false);
+            setSavedTemplateName(templateName);
+          }}
+          signers={[...activeRecord.signers]
+            .sort((left, right) => left.order - right.order)
+            .map((signer) => ({
+              id: signer.id,
+              name: signer.name,
+              role: signer.role,
+            }))}
+        />
+      ) : null}
 
       {isConfirmationOpen ? (
         <SendConfirmationDialog
